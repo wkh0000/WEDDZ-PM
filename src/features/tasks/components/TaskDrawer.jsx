@@ -42,14 +42,16 @@ export default function TaskDrawer({ task, onClose, ...rest }) {
 
 /** Text that is saved when you leave it, press Enter (one line) or close the drawer. */
 function Text({ value, onSave, flush, label, needed, className, placeholder, lines }) {
-  const [text, setText] = useState(value)
+  const [text, setText] = useState(value ?? '')
   const now = useRef({}); now.current = { text, value, onSave }
-  useEffect(() => { setText(t => (t === now.current.was || t === undefined ? value : t)); now.current.was = value }, [value])
+  // Somebody else changed it: take that over, unless you are in the middle of your own words.
+  const was = useRef(value ?? '')
+  useEffect(() => { const before = was.current; was.current = value ?? ''; setText(t => (t === before ? value ?? '' : t)) }, [value])
   const save = useRef(() => { const { text, value, onSave } = now.current, t = text.trim(); if (t !== (value ?? '').trim() && (t || !needed)) onSave(t) }).current
   useEffect(() => { const all = flush.current; all.add(save); return () => all.delete(save) }, [flush, save])
   return (
     <textarea
-      aria-label={label} rows={lines ?? 1} value={text} placeholder={placeholder} onChange={e => setText(e.target.value)} onBlur={() => { if (needed && !text.trim()) setText(value); else save() }}
+      aria-label={label} rows={lines ?? 1} value={text} placeholder={placeholder} onChange={e => setText(e.target.value)} onBlur={() => { if (needed && !text.trim()) setText(value ?? ''); else save() }}
       onKeyDown={e => { if (e.key === 'Enter' && !lines) { e.preventDefault(); e.currentTarget.blur() } }}
       className={cn('block w-full resize-none rounded border border-transparent bg-transparent outline-none transition-colors [field-sizing:content] hover:border-line focus:border-accent', className)}
     />

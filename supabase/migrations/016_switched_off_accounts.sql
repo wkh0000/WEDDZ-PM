@@ -78,4 +78,7 @@ revoke execute on function public.move_task(uuid, uuid, integer) from public, an
 grant execute on function public.next_invoice_number() to authenticated, service_role;
 grant execute on function public.move_task(uuid, uuid, integer) to authenticated, service_role;
 
+-- "Today" on a paid salary is the day in Sri Lanka. The server's own day only starts at 5:30 in the morning here.
+alter function public.pay_salary(uuid) set timezone to 'Asia/Colombo';
+
 notify pgrst, 'reload schema';

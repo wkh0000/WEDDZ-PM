@@ -9,8 +9,9 @@
 //
 // Output formats:
 //   • SQL — `weddz-pm-backup-<ts>.sql` — INSERT statements wrapped in a
-//     transaction. Restore is one psql command, and it can be repeated. **Default for emails — it's smaller AND more useful for
-//     recovery than JSON.**
+//     transaction. Restore is one psql command, and it can be repeated.
+//     **Default for emails — it's smaller AND more useful for recovery
+//     than JSON.**
 //   • JSON — `weddz-pm-backup-<ts>.json` — pretty-printed dump of every
 //     row, easy to diff and inspect manually.
 //
@@ -105,7 +106,7 @@ function toSqlDump(snapshot: { generated_at: string; triggered_by: string; table
     const cols = Object.keys(rows[0])
     const colList = cols.map(c => `"${c}"`).join(', ')
     // The migrations make the row with the last invoice number, so that one is brought up to date.
-    const again = t === 'org_counters' ? 'ON CONFLICT (id) DO UPDATE SET invoice_seq = greatest(org_counters.invoice_seq, excluded.invoice_seq)' : 'ON CONFLICT DO NOTHING'
+    const again = t === 'org_counters' ? 'ON CONFLICT (id) DO UPDATE SET invoice_seq = greatest(org_counters.invoice_seq, excluded.invoice_seq), updated_at = excluded.updated_at' : 'ON CONFLICT DO NOTHING'
     lines.push(`-- ${t}: ${rows.length} row${rows.length === 1 ? '' : 's'}`)
     for (const row of rows) {
       const vals = cols.map(c => toSqlLiteral((row as any)[c], ARRAYS[`${t}.${c}`])).join(', ')

@@ -59,7 +59,7 @@ export default function ProjectsListPage() {
             <SearchInput value={q} onChange={setQ} placeholder="Project or customer" label="Search projects" />
             <Segmented label="Status" value={status} onChange={setStatus} items={[{ value: 'all', label: 'All', count: found.length }, ...PROJECT_STATUSES.map(s => ({ ...s, count: found.filter(p => p.status === s.value).length }))]} />
           </div>
-          {!shown.length ? <EmptyState title="No project matches" action={<Button variant="subtle" onClick={() => { setQ(''); setTimeout(() => setStatus('all')) }}>Show all projects</Button>} /> : (
+          {!shown.length ? <EmptyState title="No project matches" action={<Button variant="subtle" onClick={() => { setQ(''); setStatus('all') }}>Show all projects</Button>} /> : (
             <Table label="Projects">
               <THead><TH>Project</TH><TH>Status</TH><TH>Time</TH><TH align="right">Budget (LKR)</TH></THead>
               <TBody>

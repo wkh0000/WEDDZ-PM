@@ -77,7 +77,7 @@ export default function ExpensesListPage() {
       />
       <MonthPicker value={at} onChange={setMonth} />
       {error && !data ? <LoadError error={error} onRetry={reload} what="the expenses" /> : (
-        <div className="mt-3 grid gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="mt-3 grid gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,1fr)_232px] xl:gap-x-10 xl:grid-cols-[minmax(0,1fr)_280px]">
           <section aria-label="By category" className="lg:order-last">
             <div className="strip px-4 pb-3 pt-3">
               <div className="text-sm text-soft">{filtered ? 'Shown here' : 'Spent this month'}</div>
@@ -92,7 +92,7 @@ export default function ExpensesListPage() {
               <Segmented label="What it was for" value={scope} onChange={setScope} items={[{ value: 'all', label: 'All' }, { value: 'project', label: 'Projects' }, { value: 'general', label: 'Company' }]} />
             </div>
             {loading ? <TableBones cols={4} /> : !list.length ? (
-              filtered && data.length ? <EmptyState title="Nothing matches in this month" action={<Button variant="subtle" onClick={() => { setQ(''); setTimeout(() => { setScope('all'); setTimeout(() => setCategory('')) }) }}>Show all of {month}</Button>} />
+              filtered && data.length ? <EmptyState title="Nothing matches in this month" action={<Button variant="subtle" onClick={() => { setQ(''); setScope('all'); setCategory('') }}>Show all of {month}</Button>} />
                 : <EmptyState title={`Nothing spent in ${month}`} description="Purchases, fuel, subscriptions: add each one with its day, and Cashflow follows by itself." action={<Button onClick={() => setForm({ day })}>Add expense</Button>} />
             ) : <>
               <Table label={`Expenses of ${month}`}>

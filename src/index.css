@@ -136,7 +136,7 @@
   .tbl [data-mid] { @apply text-center; }
   .tbl .money-cur { display: none; }
   /* Something to press is at least 24px high, also when the words are small. */
-  .tbl td :is(a, button):not(.btn, [role]) { display: inline-block; padding-block: 3px; margin-block: -3px; }
+  .tbl td :is(a, button):not(.btn, [role]) { display: inline-block; padding-block: 3px; }
   .tbl tr[data-link] { cursor: pointer; }
   @media (hover: hover) and (pointer: fine) { .tbl tr[data-link]:hover td { background: rgb(var(--side) / .7); } }
   .tbl tfoot td { @apply h-11 border-b-0 border-t border-ink font-semibold; }

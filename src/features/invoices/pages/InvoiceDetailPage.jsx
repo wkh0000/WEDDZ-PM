@@ -86,7 +86,7 @@ export default function InvoiceDetailPage() {
       )}
       <DetailStrip loading={loading} items={[
         ['Bill to', c && <Link to={`/customers/${c.slug}`} className="text-link hover:underline">{c.company || c.name}</Link>],
-        ['Contact', c && <span className="font-normal">{list([c.company && c.name, c.phone, c.address], ', ') || c.email}</span>],
+        ['Contact', c && <span className="font-normal">{list([c.company && c.name, c.phone?.replaceAll(' ', '\u00a0'), c.address], ', ') || c.email}</span>],
         ['Date', formatDate(i?.issue_date)],
         i?.status === 'paid' ? ['Paid on', formatDate(dayOf(i.paid_at))] : ['Pay by', <span key="due" className={state === 'overdue' ? 'text-bad' : undefined}>{formatDate(i?.due_date)}</span>],
         ['Project', i?.project && <Link to={`/projects/${i.project.slug}`} className="text-link hover:underline">{i.project.name}</Link>]

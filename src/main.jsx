@@ -19,7 +19,8 @@ addEventListener('vite:preloadError', e => {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      {/* No transitions: the search words live in the address, and a field must show each letter at once. */}
+      <BrowserRouter future={{ v7_startTransition: false, v7_relativeSplatPath: true }}>
         <ToastProvider>
           <AuthProvider>
             <App />

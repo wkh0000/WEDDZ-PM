@@ -1,15 +1,8 @@
 // Empties the local test database, runs every migration and fills it with invented data.
 // Everything here is made up: names, companies, phone numbers, amounts.
-import { readFileSync, readdirSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
-import { Pg, lit } from './pgwire.mjs'
-
-const here = dirname(fileURLToPath(import.meta.url))
-const root = join(here, '..', '..')
-/** Test sign-ins for the local backend only. */
-export const PASSWORD = 'local-only-1234'
-export const USERS = { admin: 'nimal@example.test', member: 'ruwan@example.test', inventory: 'stores@example.test' }
+import { buildDatabase } from './build.mjs'
+import { lit } from './pgwire.mjs'
+import { PASSWORD, USERS } from './people.mjs'
 
 const today = new Date(); today.setHours(12, 0, 0, 0)
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -22,24 +15,13 @@ const pick = a => a[Math.floor(rnd() * a.length)]
 const between = (a, b, step = 1) => Math.round((a + rnd() * (b - a)) / step) * step
 const slug = x => x.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
 
-const boss = await new Pg({ database: 'postgres' }).connect()
-await boss.query('drop database if exists pm with (force)')
-await boss.query('create database pm')
-boss.end()
-
-const db = await new Pg().connect()
+const db = await buildDatabase('pm')
 const run = sql => db.query(sql)
 const insert = async (table, rows) => {
   if (!rows.length) return []
   const cols = [...new Set(rows.flatMap(Object.keys))]
   const val = v => v === null || v === undefined ? 'null' : typeof v === 'object' && !Array.isArray(v) ? `${lit(JSON.stringify(v))}::jsonb` : Array.isArray(v) ? (v.length && typeof v[0] === 'object' ? `${lit(JSON.stringify(v))}::jsonb` : v.json ? `'[]'::jsonb` : `array[${v.map(lit).join(',')}]::uuid[]`) : lit(v)
   return (await run(`insert into ${table} (${cols.join(', ')}) values ${rows.map(r => `(${cols.map(c => val(r[c])).join(', ')})`).join(', ')} returning *`)).rows
-}
-
-await run(readFileSync(join(here, 'stubs.sql'), 'utf8'))
-for (const f of readdirSync(join(root, 'supabase/migrations')).sort()) {
-  if (f.startsWith('004_')) continue // scheduled backup: needs pg_cron
-  await run(readFileSync(join(root, 'supabase/migrations', f), 'utf8'))
 }
 
 // ---------- people who sign in ----------
@@ -73,14 +55,14 @@ const C = Object.fromEntries(['lake', 'dental', 'nazeer', 'tea', 'coop', 'chandr
 
 // ---------- projects ----------
 const projects = await insert('public.projects', [
-  { name: 'Lakeview store system', customer_id: C.lake, status: 'active', budget: 1850000, start_date: day(-120), end_date: day(75), description: 'Point of sale and stock for the main store and nine branches.\nHardware is delivered branch by branch, as each one goes live.' },
-  { name: 'Clinic appointments', customer_id: C.dental, status: 'active', budget: 480000, start_date: day(-64), end_date: day(21), description: 'Online booking, reminders by SMS and a waiting-room screen.' },
-  { name: 'Tea Rooms ordering tablet', customer_id: C.tea, status: 'active', budget: 320000, start_date: day(-30), end_date: day(48) },
+  { name: 'Lakeview store system', customer_id: C.lake, status: 'active', budget: 4850000, start_date: day(-120), end_date: day(75), description: 'Point of sale and stock for the main store and nine branches.\nHardware is delivered branch by branch, as each one goes live.' },
+  { name: 'Clinic appointments', customer_id: C.dental, status: 'active', budget: 1280000, start_date: day(-64), end_date: day(21), description: 'Online booking, reminders by SMS and a waiting-room screen.' },
+  { name: 'Tea Rooms ordering tablet', customer_id: C.tea, status: 'active', budget: 920000, start_date: day(-30), end_date: day(48) },
   { name: 'Cooperative member register and share certificates', customer_id: C.coop, status: 'planning', budget: 950000, start_date: day(12), end_date: day(160) },
   { name: 'Service reminders', customer_id: C.motors, status: 'on_hold', budget: 140000, start_date: day(-90), end_date: null, description: 'Waiting for the vehicle list.' },
-  { name: 'Hardware shop website', customer_id: C.nazeer, status: 'completed', budget: 165000, start_date: day(-260), end_date: day(-170) },
-  { name: 'Preschool site and payments', customer_id: C.steps, status: 'completed', budget: 95000, start_date: day(-330), end_date: day(-280) },
-  { name: 'Travel booking portal', customer_id: C.travel, status: 'cancelled', budget: 1200000, start_date: day(-200), end_date: day(-150) },
+  { name: 'Hardware shop website', customer_id: C.nazeer, status: 'completed', budget: 465000, start_date: day(-260), end_date: day(-170) },
+  { name: 'Preschool site and payments', customer_id: C.steps, status: 'completed', budget: 295000, start_date: day(-330), end_date: day(-280) },
+  { name: 'Travel booking portal', customer_id: C.travel, status: 'cancelled', budget: 2400000, start_date: day(-200), end_date: day(-150) },
   { name: 'WEDDZ PM', customer_id: null, status: 'active', budget: 0, start_date: day(-400), end_date: null, description: 'This tool.' }
 ].map((p, i) => ({ ...p, slug: slug(p.name), created_by: nimal, created_at: at(-400 + i * 40), updated_at: at(-i * 3) })))
 const P = Object.fromEntries(['lake', 'dental', 'tea', 'coop', 'motors', 'nazeer', 'steps', 'travel', 'pm'].map((k, i) => [k, projects[i].id]))
@@ -101,17 +83,17 @@ const invoice = (customer_id, project_id, status, issued, due, lines, extra = {}
   invoiceRows.push({ invoice_no: n, customer_id, project_id, status, issue_date: day(issued), due_date: due === null ? null : day(due), subtotal, tax_rate, tax_amount, total: subtotal + tax_amount, notes: extra.notes ?? null, paid_at: status === 'paid' && !extra.undated ? at(extra.paid ?? issued + 6, 11) : null, created_by: nimal, created_at: at(issued, 9, no) })
   lines.forEach(([description, quantity, unit_price], position) => itemRows.push({ n, description, quantity, unit_price, amount: quantity * unit_price, position }))
 }
-invoice(C.steps, P.steps, 'paid', -325, -311, [['Website, first half', 1, 47500]])
-invoice(C.steps, P.steps, 'paid', -281, -267, [['Website, second half', 1, 47500]], { undated: true })
-invoice(C.nazeer, P.nazeer, 'paid', -255, -241, [['Hardware shop website, advance', 1, 82500]])
-invoice(C.travel, P.travel, 'paid', -198, -184, [['Discovery and screens', 1, 180000]])
-invoice(C.nazeer, P.nazeer, 'paid', -168, -154, [['Hardware shop website, balance', 1, 82500], ['Photography, half a day', 1, 18000]])
+invoice(C.steps, P.steps, 'paid', -325, -311, [['Website, first half', 1, 147500]])
+invoice(C.steps, P.steps, 'paid', -281, -267, [['Website, second half', 1, 147500]], { undated: true })
+invoice(C.nazeer, P.nazeer, 'paid', -255, -241, [['Hardware shop website, advance', 1, 232500]])
+invoice(C.travel, P.travel, 'paid', -198, -184, [['Discovery and screens', 1, 620000]])
+invoice(C.nazeer, P.nazeer, 'paid', -168, -154, [['Hardware shop website, balance', 1, 232500], ['Photography, half a day', 1, 18000]])
 invoice(C.travel, P.travel, 'cancelled', -152, -138, [['Portal, first milestone', 1, 360000]], { notes: 'Project stopped by the customer.' })
-invoice(C.lake, P.lake, 'paid', -118, -104, [['Store system, 40% advance', 1, 740000]], { paid: -101 })
+invoice(C.lake, P.lake, 'paid', -118, -104, [['Store system, 40% advance', 1, 1940000]], { paid: -101 })
 invoice(C.motors, P.motors, 'paid', -88, -74, [['Service reminders, advance', 1, 56000]])
-invoice(C.dental, P.dental, 'paid', -62, -48, [['Clinic appointments, 50% advance', 1, 240000]], { paid: -50 })
+invoice(C.dental, P.dental, 'paid', -62, -48, [['Clinic appointments, 50% advance', 1, 640000]], { paid: -50 })
 invoice(C.chandrani, null, 'paid', -47, -40, [['Laptop repair', 1, 12500], ['Data recovery', 1, 9000]])
-invoice(C.tea, P.tea, 'paid', -28, -14, [['Ordering tablet, advance', 1, 128000]], { paid: -20 })
+invoice(C.tea, P.tea, 'paid', -28, -14, [['Ordering tablet, advance', 1, 368000]], { paid: -20 })
 invoice(C.steps, null, 'overdue', -58, -44, [['Yearly hosting', 1, 24000], ['Domain renewal', 1, 6500]], { notes: 'Reminded on the phone twice.' })
 invoice(C.motors, P.motors, 'sent', -33, -12, [['Service reminders, second part', 1, 42000]])
 invoice(C.dental, P.dental, 'sent', -6, 8, [['SMS credits', 5000, 1.85], ['Waiting-room screen, 43 inch', 1, 96500], ['Wall mount and fitting', 1, 14500]], { tax: 2.5 })
@@ -126,8 +108,8 @@ await run(`update public.org_counters set invoice_seq = ${no}`)
 
 // ---------- employees, salaries, advances ----------
 const employees = await insert('public.employees', [
-  { full_name: 'Ruwan Jayasuriya', role: 'Software engineer', employment_type: 'full_time', base_salary: 145000, joined_on: day(-640), email: 'ruwan@example.test', phone: '+94 77 000 1212' },
-  { full_name: 'Dilshan Fernando', role: 'Stores and field technician', employment_type: 'full_time', base_salary: 85000, joined_on: day(-300), phone: '+94 77 000 1313' },
+  { full_name: 'Ruwan Jayasuriya', role: 'Software engineer', employment_type: 'full_time', base_salary: 130000, joined_on: day(-640), email: 'ruwan@example.test', phone: '+94 77 000 1212' },
+  { full_name: 'Dilshan Fernando', role: 'Stores and field technician', employment_type: 'full_time', base_salary: 75000, joined_on: day(-300), phone: '+94 77 000 1313' },
   { full_name: 'Hasini Weerasinghe', role: 'Designer', employment_type: 'part_time', base_salary: 60000, joined_on: day(-190), email: 'hasini@example.test' },
   { full_name: 'Sanduni Wijesekara', role: 'Support', employment_type: 'contract', base_salary: 70000, joined_on: day(-500), active: false, notes: 'Left at the end of August.' }
 ].map((e, i) => ({ ...e, active: e.active ?? true, slug: slug(e.full_name), created_by: nimal, created_at: at(-600 + i * 90) })))
@@ -244,7 +226,7 @@ const products = await insert('public.inv_products', [
   { sku: 'POS-I5', name: 'POS terminal — all-in-one, Intel Core i5', dn_name: 'POS terminal', dn_detail: 'All-in-one counter terminal', category: 'POS hardware', brand_model: 'All-in-one, i5', price: 118000, track_serials: true, warranty_months: 12, warranty_label: 'warranty', low_stock_threshold: 2 },
   { sku: 'SCN-2D', name: 'Desktop barcode scanner — hands-free', category: 'POS hardware', brand_model: '2D image', price: 8600, warranty_months: 12, warranty_label: 'warranty', low_stock_threshold: 3 },
   { sku: 'PRN-80', name: 'Thermal receipt printer, 80 mm', category: 'POS hardware', price: 15200, warranty_months: 12, warranty_label: 'warranty', low_stock_threshold: 2 },
-  { sku: 'ROLL-80', name: 'Printer paper roll', category: 'Consumables', unit: 'roll', price: 240, low_stock_threshold: 10 },
+  { sku: 'ROLL-80', name: 'Printer paper roll', category: 'Consumables', unit: 'roll', price: 240, low_stock_threshold: 20 },
   { sku: 'TAB-SET', name: 'Tablet set, 11 inch', dn_name: 'Tablet, 11 inch', category: 'Tablets', brand_model: '6 GB / 128 GB', unit: 'set', price: 89000, track_serials: true, warranty_months: 12, warranty_label: 'guarantee', low_stock_threshold: 1, dn_components: [{ name: 'Screen protector' }, { name: 'Pouch' }, { name: 'Charging dock' }] },
   { sku: 'KBD', name: 'Wired keyboard', category: 'Peripherals', price: 1400, low_stock_threshold: 2 },
   { sku: 'MOUSE', name: 'Wired mouse', category: 'Peripherals', price: 850, low_stock_threshold: 2 },

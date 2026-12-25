@@ -31,7 +31,11 @@ export default function Column({ column: c, tasks, line, phone, adding, setAddin
           ) : (
             <h2 {...drag.listeners} title="Drag to move this column" className="flex min-w-0 flex-1 cursor-grab select-none items-baseline gap-2 py-2 font-semibold active:cursor-grabbing"><span className="truncate">{c.name}</span><span className="num text-sm font-normal text-soft">{tasks.length}</span></h2>
           )}
-          <Menu />
+          <RowMenu label={`Actions for the column ${c.name}`} items={[
+            { label: 'Add task', icon: Plus, onClick: () => setAdding(true) }, { label: 'Rename', icon: Pencil, onClick: () => setName(c.name) },
+            !first && { label: 'Move left', icon: ArrowLeft, onClick: () => onShift(-1) }, !last && { label: 'Move right', icon: ArrowRight, onClick: () => onShift(1) },
+            { separator: true }, { label: 'Delete…', icon: Trash2, danger: true, onClick: onDelete }
+          ]} />
         </header>
       )}
       {phone && <h2 className="sr-only">{c.name}</h2>}
@@ -45,14 +49,4 @@ export default function Column({ column: c, tasks, line, phone, adding, setAddin
       </div>
     </section>
   )
-
-  function Menu() {
-    return (
-      <RowMenu label={`Actions for the column ${c.name}`} items={[
-        { label: 'Add task', icon: Plus, onClick: () => setAdding(true) }, { label: 'Rename', icon: Pencil, onClick: () => setName(c.name) },
-        !first && { label: 'Move left', icon: ArrowLeft, onClick: () => onShift(-1) }, !last && { label: 'Move right', icon: ArrowRight, onClick: () => onShift(1) },
-        { separator: true }, { label: 'Delete…', icon: Trash2, danger: true, onClick: onDelete }
-      ]} />
-    )
-  }
 }

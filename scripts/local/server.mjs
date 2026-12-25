@@ -5,6 +5,7 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
+import { callFunction, outbox } from './functions.mjs'
 import { Pg, lit, id } from './pgwire.mjs'
 
 const PORT = Number(process.env.LOCAL_API_PORT || 54340)
@@ -134,7 +135,7 @@ function apiError(status, code, message, extra = {}) { return Object.assign(new 
 async function rowsAs(claims, sql) {
   return withDb(async db => {
     try {
-      await db.query(`begin; select set_config('request.jwt.claims', ${lit(claims ? JSON.stringify(claims) : '')}, true); set local role ${claims ? 'authenticated' : 'anon'}`)
+      await db.query(`begin; select set_config('request.jwt.claims', ${lit(claims ? JSON.stringify(claims) : '')}, true); set local role ${!claims ? 'anon' : claims.role === 'service_role' ? 'service_role' : 'authenticated'}`)
       const { rows } = await db.query(sql)
       await db.query('commit')
       return rows
@@ -215,9 +216,9 @@ async function rest(req, url, body, claims) {
 // ---------- auth ----------
 const b64 = o => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url')
 const sign = s => crypto.createHmac('sha256', SECRET).update(s).digest('base64url')
-function tokenFor(user) {
+function tokenFor(user, role = 'authenticated') {
   const now = Math.floor(Date.now() / 1000)
-  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, email: user.email, role: 'authenticated', aud: 'authenticated', iat: now, exp: now + 86400 })}`
+  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, email: user.email, role, aud: 'authenticated', iat: now, exp: now + 86400 })}`
   return `${body}.${sign(body)}`
 }
 function claimsOf(req) {
@@ -249,6 +250,13 @@ async function auth(req, url, body, claims) {
     if (await userWhere(`lower(email) = lower(${lit(body.email)})`)) return { status: 422, json: { code: 422, error_code: 'user_already_exists', msg: 'User already registered' } }
     const { rows: [u] } = await admin.query(`insert into auth.users (email, local_password, raw_user_meta_data) values (${lit(body.email)}, ${lit(body.password)}, ${lit(JSON.stringify(body.data ?? {}))}) returning *`)
     return { status: 200, json: sessionOf(u) }
+  }
+  if (p.startsWith('/admin/users')) {
+    if (claims?.role !== 'service_role') return { status: 403, json: { code: 403, error_code: 'not_admin', msg: 'User not allowed' } }
+    if (req.method === 'DELETE') { await admin.query(`delete from auth.users where id = ${lit(p.split('/').pop())}`); return { status: 200, json: {} } }
+    if (await userWhere(`lower(email) = lower(${lit(body.email)})`)) return { status: 422, json: { code: 422, error_code: 'email_exists', msg: 'A user with this email address has already been registered' } }
+    const { rows: [u] } = await admin.query(`insert into auth.users (email, local_password, raw_user_meta_data) values (${lit(body.email)}, ${lit(body.password)}, ${lit(JSON.stringify(body.user_metadata ?? {}))}) returning *`)
+    return { status: 200, json: publicUser(u) }
   }
   if (p === '/recover') return { status: 200, json: {} }
   if (p === '/logout') return { status: 204 }
@@ -293,25 +301,16 @@ async function storage(req, url, raw, claims) {
   return { status: 200, json: { Key: key, Id: crypto.randomUUID() } }
 }
 
-// ---------- edge functions: just enough to see each screen work ----------
-async function functions(url, body, claims) {
+// ---------- edge functions: the real ones, except the assistant, which would need the AI service ----------
+const env = {
+  SUPABASE_URL: `http://127.0.0.1:${PORT}`, SUPABASE_ANON_KEY: 'local', SUPABASE_SERVICE_ROLE_KEY: tokenFor({ id: null, email: null }, 'service_role'),
+  RESEND_API_KEY: 'local', BACKUP_RECIPIENT: 'owner@example.test', BACKUP_CRON_SECRET: 'local-cron'
+}
+async function functions(req, url, body, claims) {
   const name = url.pathname.split('/').pop()
+  if (['create-team-member', 'backup-snapshot'].includes(name)) return callFunction(name, env, Object.fromEntries(['authorization', 'x-cron-secret'].filter(h => req.headers[h]).map(h => [h, req.headers[h]])), body)
   const me = claims && (await admin.query(`select role::text, active from public.profiles where id = ${lit(claims.sub)}`)).rows[0]
   if (!me || me.active !== 't') return { status: 401, json: { error: 'unauthorized' } }
-  if (name === 'create-team-member') {
-    if (me.role !== 'super_admin') return { status: 403, json: { error: 'forbidden' } }
-    if (await userWhere(`lower(email) = lower(${lit(body.email)})`)) return { status: 400, json: { error: 'A user with this email address has already been registered' } }
-    const { rows: [u] } = await admin.query(`insert into auth.users (email, local_password) values (${lit(body.email)}, ${lit(body.password)}) returning id`)
-    await admin.query(`update public.profiles set full_name = ${lit(body.full_name)}, role = ${lit(body.role === 'super_admin' ? 'super_admin' : 'member')} where id = ${lit(u.id)}`)
-    return { status: 200, json: { user: { id: u.id, email: body.email } } }
-  }
-  if (name === 'backup-snapshot') {
-    const tables = Object.keys(meta.columns).filter(t => t !== 'inv_stock' && !t.startsWith('inv_')).sort()
-    const counts = {}
-    for (const t of tables) counts[t] = Number((await admin.query(`select count(*) as n from public.${id(t)}`)).rows[0].n)
-    const text = Buffer.from(JSON.stringify({ local: true, counts }, null, 2)).toString('base64')
-    return { status: 200, json: { counts, snapshot_size_bytes: 48211, sql_size_bytes: 61877, content_base64: text, filename: 'local-backup.json', sql_base64: text, sql_filename: 'local-backup.sql', sent_to: body.email_to ?? 'owner@example.test', email_id: '5f0c1f2e-local' } }
-  }
   if (name === 'chat-assistant') {
     if (body.confirmed_action) return { status: 200, json: { message: 'Done. The expense is saved.', actions_taken: [{ tool: 'add_expense', summary: 'Added expense: tea' }], pending_action: null } }
     const last = body.messages.at(-1)?.content ?? ''
@@ -342,7 +341,7 @@ const server = http.createServer(async (req, res) => {
   for await (const c of req) chunks.push(c)
   const raw = Buffer.concat(chunks)
   try {
-    if (url.pathname === '/__local') { Object.assign(knobs, JSON.parse(raw.toString() || '{}')); return send({ status: 200, json: knobs }) }
+    if (url.pathname === '/__local') { Object.assign(knobs, JSON.parse(raw.toString() || '{}')); return send({ status: 200, json: { ...knobs, emails: outbox.map(m => ({ to: m.to, subject: m.subject, files: m.attachments.map(f => `${f.filename} ${f.content.length}`) })) } }) }
     if (knobs.latency) await new Promise(r => setTimeout(r, knobs.latency))
     if (knobs.fail && url.pathname.startsWith('/rest/') && url.pathname.includes(knobs.fail)) throw apiError(503, 'LOCAL', 'Could not reach the server')
     const claims = claimsOf(req)
@@ -350,7 +349,7 @@ const server = http.createServer(async (req, res) => {
     const body = raw.length ? JSON.parse(raw.toString()) : null
     if (url.pathname.startsWith('/rest/v1/')) return send(await rest(req, url, body, claims))
     if (url.pathname.startsWith('/auth/v1/')) return send(await auth(req, url, body, claims))
-    if (url.pathname.startsWith('/functions/v1/')) return send(await functions(url, body, claims))
+    if (url.pathname.startsWith('/functions/v1/')) return send(await functions(req, url, body, claims))
     send({ status: 404, json: { message: 'not found' } })
   } catch (err) {
     const status = err.status ?? ({ 42501: 403, 23505: 409, 23503: 409 }[err.code] ?? 400)
