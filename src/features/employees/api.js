@@ -1,5 +1,8 @@
 import { supabase } from '@/lib/supabase'
 import { generateUniqueSlug } from '@/lib/slug'
+import { fetchAll } from '@/lib/fetchAll'
+import { today } from '@/lib/dates'
+import { round2 } from '@/features/inventory/lib/money'
 
 export const EMPLOYMENT_TYPES = [
   { value: 'full_time', label: 'Full-time' },
@@ -65,7 +68,7 @@ export async function deleteEmployee(id) {
 export async function listSalaries({ year, month, employeeId } = {}) {
   let q = supabase
     .from('salaries')
-    .select('*, employee:employees(id,full_name,role,base_salary,active)')
+    .select('*, employee:employees(id,slug,full_name,role,base_salary,active)')
     .order('period_year', { ascending: false })
     .order('period_month', { ascending: false })
   if (year)        q = q.eq('period_year', year)
@@ -88,26 +91,28 @@ export async function listEmployeeSalaries(employeeId) {
 
 export async function createSalary(payload) {
   const { data: { user } } = await supabase.auth.getUser()
-  const net = Number(payload.amount ?? 0) + Number(payload.bonus ?? 0) - Number(payload.deductions ?? 0)
   const { data, error } = await supabase
     .from('salaries')
-    .insert({ ...payload, net_amount: net, created_by: user?.id })
+    .insert({ ...payload, net_amount: net(payload), created_by: user?.id })
     .select()
     .single()
   if (error) throw error
   return data
 }
 
+const net = s => round2(Number(s.amount ?? 0) + Number(s.bonus ?? 0) - Number(s.deductions ?? 0))
+
+/** A salary that is already paid has an expense: both change together, or Cashflow would show another amount. */
 export async function updateSalary(id, updates) {
-  const next = { ...updates }
-  if ('amount' in next || 'bonus' in next || 'deductions' in next) {
-    const { data: row } = await supabase.from('salaries').select('amount,bonus,deductions').eq('id', id).single()
-    const a = next.amount ?? row.amount, b = next.bonus ?? row.bonus, d = next.deductions ?? row.deductions
-    next.net_amount = Number(a ?? 0) + Number(b ?? 0) - Number(d ?? 0)
-  }
-  const { data, error } = await supabase
-    .from('salaries').update(next).eq('id', id).select().single()
+  const { data: row, error: e1 } = await supabase.from('salaries').select('amount,bonus,deductions,status').eq('id', id).single()
+  if (e1) throw e1
+  const net_amount = net({ ...row, ...updates })
+  const { data, error } = await supabase.from('salaries').update({ ...updates, net_amount }).eq('id', id).select().single()
   if (error) throw error
+  if (row.status === 'paid') {
+    const { error: e2 } = await supabase.from('expenses').update({ amount: net_amount }).eq('salary_id', id)
+    if (e2) throw e2
+  }
   return data
 }
 
@@ -116,9 +121,17 @@ export async function deleteSalary(id) {
   if (error) throw error
 }
 
-export async function paySalary(id) {
+/** Pays it: outstanding advances are taken off and the expense is written. `day` is when the money left. */
+export async function paySalary(id, day = today()) {
   const { error } = await supabase.rpc('pay_salary', { p_salary_id: id })
   if (error) throw error
+  // The database writes its own idea of today. Put the day that was chosen, on the salary and on its expense.
+  const both = await Promise.all([
+    supabase.from('salaries').update({ paid_on: day }).eq('id', id),
+    supabase.from('expenses').update({ expense_date: day }).eq('salary_id', id)
+  ])
+  const failed = both.find(r => r.error)
+  if (failed) throw new Error(`It is paid, but dated today instead of the day you chose. ${failed.error.message}`)
 }
 
 export async function unpaySalary(id) {
@@ -152,7 +165,7 @@ export async function giveAdvance({ employee_id, amount, advance_date, notes }) 
   const { data, error } = await supabase.rpc('give_salary_advance', {
     p_employee_id: employee_id,
     p_amount: Number(amount),
-    p_advance_date: advance_date || null,
+    p_advance_date: advance_date || today(),
     p_notes: notes ?? null
   })
   if (error) throw error
@@ -163,18 +176,6 @@ export async function giveAdvance({ employee_id, amount, advance_date, notes }) 
 export async function cancelAdvance(id) {
   const { error } = await supabase.rpc('cancel_salary_advance', { p_advance_id: id })
   if (error) throw error
-}
-
-/** { [employee_id]: totalOutstanding } — used to show per-row "will be deducted" hints. */
-export async function outstandingAdvanceTotals() {
-  const { data, error } = await supabase
-    .from('salary_advances')
-    .select('employee_id, amount')
-    .eq('status', 'outstanding')
-  if (error) throw error
-  const map = {}
-  for (const r of data ?? []) map[r.employee_id] = (map[r.employee_id] ?? 0) + Number(r.amount ?? 0)
-  return map
 }
 
 /**
@@ -203,16 +204,4 @@ export async function generateMonthlySalaries(year, month) {
   const { data, error } = await supabase.from('salaries').insert(toInsert).select()
   if (error) throw error
   return data
-}
-
-// ---------- Photo upload ----------
-export async function uploadEmployeePhoto(employeeId, file) {
-  const ext = file.name.split('.').pop()
-  const path = `employees/${employeeId}/${Date.now()}.${ext}`
-  const { error } = await supabase.storage
-    .from('employee-photos')
-    .upload(path, file, { contentType: file.type, upsert: true })
-  if (error) throw error
-  const { data } = supabase.storage.from('employee-photos').getPublicUrl(path)
-  return data.publicUrl
 }

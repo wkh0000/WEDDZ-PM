@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase'
+import { fetchAll } from '@/lib/fetchAll'
 
 const BUCKET = 'inventory-documents'
 
@@ -8,8 +9,7 @@ function must({ data, error }) {
 }
 
 // ---------- reference data ----------
-export const listProducts = async () =>
-  must(await supabase.from('inv_products').select('*').order('sort_order').order('name'))
+export const listProducts = () => fetchAll(() => supabase.from('inv_products').select('*').order('sort_order').order('name').order('id'))
 
 export async function saveProduct(product) {
   const { id, ...rest } = product
@@ -19,8 +19,7 @@ export async function saveProduct(product) {
   return must(await q.select().single())
 }
 
-export const listLocations = async () =>
-  must(await supabase.from('inv_locations').select('*').order('sort_order').order('name'))
+export const listLocations = () => fetchAll(() => supabase.from('inv_locations').select('*').order('sort_order').order('name').order('id'))
 
 export async function saveLocation(location) {
   const { id, ...rest } = location
@@ -51,17 +50,17 @@ export async function listPmCustomersAndProjects() {
 }
 
 // ---------- stock ----------
-export const getStock = async () => must(await supabase.from('inv_stock').select('*'))
+export const getStock = () => fetchAll(() => supabase.from('inv_stock').select('*').order('product_id').order('location_id'))
 
-export async function listMovements({ productId, locationId, type, limit = 300 } = {}) {
+export const listMovements = ({ productId, locationId, type } = {}) => fetchAll(() => {
   let q = supabase.from('inv_movements')
     .select('*, product:inv_products(id,name,sku,unit), from:inv_locations!inv_movements_from_location_id_fkey(id,name,kind), to:inv_locations!inv_movements_to_location_id_fkey(id,name,kind), document:inv_documents(id,doc_no,type)')
-    .order('moved_on', { ascending: false }).order('created_at', { ascending: false }).limit(limit)
+    .order('moved_on', { ascending: false }).order('created_at', { ascending: false }).order('id')
   if (productId) q = q.eq('product_id', productId)
   if (locationId) q = q.or(`from_location_id.eq.${locationId},to_location_id.eq.${locationId}`)
   if (type) q = q.eq('type', type)
-  return must(await q)
-}
+  return q
+})
 
 /** Insert ledger rows in one statement (atomic; the DB re-checks stock per row). */
 export async function postMovements(rows) {
@@ -78,14 +77,19 @@ export async function addSerials(productId, locationId, serials) {
 }
 
 export const listCountSheets = async () =>
-  must(await supabase.from('inv_count_sheets').select('*').order('counted_on', { ascending: false }))
+  must(await supabase.from('inv_count_sheets').select('*').order('counted_on', { ascending: false }).order('created_at', { ascending: false }))
+
+export async function saveCountSheet(sheet) {
+  const { data: { user } } = await supabase.auth.getUser()
+  return must(await supabase.from('inv_count_sheets').insert({ ...sheet, created_by: user?.id }).select().single())
+}
 
 // ---------- deployments ----------
 export const listDeployments = async () =>
   must(await supabase.from('inv_deployments').select('*').order('deploy_date', { ascending: false }).order('created_at', { ascending: false }))
 
 export const getDeployment = async (id) =>
-  must(await supabase.from('inv_deployments').select('*').eq('id', id).single())
+  must(await supabase.from('inv_deployments').select('*').eq('id', id).maybeSingle())
 
 export async function saveDeployment(dep) {
   const { id, ...rest } = dep
@@ -94,6 +98,9 @@ export async function saveDeployment(dep) {
     : supabase.from('inv_deployments').insert(rest)
   return must(await q.select().single())
 }
+
+/** Only for a trip that was planned by mistake: one that moved stock is part of the ledger and stays. */
+export const deleteDeployment = async (id) => must(await supabase.from('inv_deployments').delete().eq('id', id))
 
 export const listDeploymentMovements = async (deploymentId) =>
   must(await supabase.from('inv_movements').select('*').eq('deployment_id', deploymentId).order('created_at'))
@@ -107,15 +114,15 @@ export async function deliver({ siteId, fromLocationId, date, lines, deploymentI
 }
 
 // ---------- documents ----------
-export async function listDocuments({ clientId, type, status } = {}) {
+export const listDocuments = ({ clientId, type, status } = {}) => fetchAll(() => {
   let q = supabase.from('inv_documents')
     .select('id, client_id, type, doc_no, seq, doc_date, due_date, status, title, site_ids, total, software_total, hardware_total, replaces_ids, replaced_by_id, source_dn_ids, deployment_id, pdf_path, pdf_version, pdf_sha256, meta, created_at')
-    .order('doc_date', { ascending: false }).order('seq', { ascending: false })
+    .order('doc_date', { ascending: false }).order('seq', { ascending: false }).order('id')
   if (clientId) q = q.eq('client_id', clientId)
   if (type) q = q.eq('type', type)
   if (status) q = q.eq('status', status)
-  return must(await q)
-}
+  return q
+})
 
 export const getDocument = async (id) =>
   must(await supabase.from('inv_documents').select('*').eq('id', id).single())
@@ -148,12 +155,12 @@ export async function setChequeStatus(paymentId, status) {
   must(await supabase.rpc('inv_set_cheque_status', { p_payment_id: paymentId, p_status: status }))
 }
 
-export async function listPayments({ invoiceIds, clientId } = {}) {
-  let q = supabase.from('inv_payments').select('*, receipt:inv_documents!inv_payments_receipt_id_fkey(id, doc_no, seq)').order('paid_on')
+export const listPayments = ({ invoiceIds, clientId } = {}) => fetchAll(() => {
+  let q = supabase.from('inv_payments').select('*, receipt:inv_documents!inv_payments_receipt_id_fkey(id, doc_no, seq)').order('paid_on').order('id')
   if (invoiceIds) q = q.in('invoice_id', invoiceIds)
   if (clientId) q = q.eq('client_id', clientId)
-  return must(await q)
-}
+  return q
+})
 
 // ---------- PDF storage ----------
 export async function uploadPdfVersion(doc, bytes, sha256, source = 'generated') {

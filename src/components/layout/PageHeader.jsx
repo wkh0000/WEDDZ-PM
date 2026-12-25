@@ -1,20 +1,26 @@
+import { Link } from 'react-router-dom'
+import { ChevronLeft } from 'lucide-react'
 import { cn } from '@/lib/cn'
 
-export default function PageHeader({ title, description, actions, className, breadcrumb }) {
+/** The name of a page and what can be done on it. back: { to, label } leads to the list it belongs to. */
+export default function PageHeader({ title, description, actions, status, back, className, loading }) {
   return (
-    <div
-      className={cn('flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4', className)}
-    >
-      <div className="min-w-0">
-        {breadcrumb && (
-          <div className="text-xs text-zinc-500 mb-1.5 flex items-center gap-1.5">
-            {breadcrumb}
+    <header className={cn('mb-5', className)}>
+      {back && (
+        <Link to={back.to} className="-ml-1.5 mb-1 inline-flex min-h-7 items-center gap-0.5 rounded pr-1.5 text-sm text-soft hover:text-ink">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />{back.label}
+        </Link>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="wide min-w-0 text-xl font-semibold [overflow-wrap:anywhere] sm:text-2xl">{loading ? <span className="bone my-1 h-6 w-56" /> : title}</h1>
+            {status}
           </div>
-        )}
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100">{title}</h1>
-        {description && <p className="text-sm text-zinc-400 mt-1.5 max-w-2xl">{description}</p>}
+          {description && <p className="mt-1 max-w-read text-soft">{description}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
-    </div>
+    </header>
   )
 }

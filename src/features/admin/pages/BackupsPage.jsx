@@ -1,198 +1,80 @@
 import { useState } from 'react'
-import { Download, Mail, Database, Clock, ShieldCheck, FileJson, FileCode } from 'lucide-react'
+import { Download, Mail } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
-import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
+import { Section } from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
-import Spinner from '@/components/ui/Spinner'
-import { Table, THead, TR, TH, TD } from '@/components/ui/Table'
-import { useToast } from '@/context/ToastContext'
+import { StatusMark } from '@/components/ui/Status'
 import { useAuth } from '@/context/AuthContext'
+import { useToast } from '@/context/ToastContext'
+import { useTitle } from '@/hooks/usePage'
+import { formatBytes } from '@/lib/format'
+import { say } from '@/lib/errors'
 import { triggerBackup } from '../api'
 
-// base64 → Uint8Array (for binary-safe download blobs).
-function b64ToBytes(b64) {
-  const bin = atob(b64)
-  const arr = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
-  return arr
-}
+const PARTS = [
+  ['Customers', 'customers'], ['Projects', 'projects'], ['Phases', 'project_phases'], ['Documents, as a list', 'project_documents'], ['Tasks', 'tasks'], ['Invoices', 'invoices'], ['Expenses', 'expenses'],
+  ['Employees', 'employees'], ['Salaries', 'salaries'], ['Advances', 'salary_advances'], ['Team members', 'profiles'], ['Stock products', 'inv_products'], ['Stock movements', 'inv_movements'], ['Stock documents', 'inv_documents']
+]
 
-function downloadBlob(content, filename, mime) {
-  const blob = new Blob([b64ToBytes(content)], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url; a.download = filename
-  document.body.appendChild(a); a.click(); a.remove()
-  URL.revokeObjectURL(url)
+function saveFile(base64, name, type) {
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type }))
+  const a = Object.assign(document.createElement('a'), { href: url, download: name })
+  document.body.append(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 export default function BackupsPage() {
   const toast = useToast()
   const { profile } = useAuth()
-  const [recipient, setRecipient] = useState(profile?.email ?? '')
-  const [busyEmail, setBusyEmail] = useState(false)
-  // Per-format download busy flags so two clicks don't fight each other.
-  const [busyDownload, setBusyDownload] = useState(/** @type {null|'json'|'sql'|'both'} */ (null))
-  const [lastResult, setLastResult] = useState(null)
+  const [to, setTo] = useState(profile.email ?? '')
+  const [busy, setBusy] = useState('')
+  const [last, setLast] = useState(null)
+  useTitle('Backups')
 
-  async function onEmail() {
-    setBusyEmail(true)
-    try {
-      // Email default = SQL only. Smaller than JSON and one psql command
-      // away from a full restore. The download buttons below let you grab
-      // JSON if you want to inspect it.
-      const data = await triggerBackup({ mode: 'email', format: 'sql', emailTo: recipient || undefined })
-      setLastResult(data)
-      toast.success(`SQL backup emailed to ${data.sent_to}`)
-    } catch (e) {
-      toast.error(e.message || 'Backup failed')
-    } finally {
-      setBusyEmail(false)
-    }
+  async function make(kind, options, done) {
+    setBusy(kind)
+    try { const r = await triggerBackup(options); setLast(r); done(r) }
+    catch (err) { toast.error(say(err, 'The backup was not made.')) }
+    finally { setBusy('') }
   }
-
-  async function onDownload(format) {
-    setBusyDownload(format)
-    try {
-      const data = await triggerBackup({ mode: 'download', format })
-      setLastResult(data)
-      if ((format === 'json' || format === 'both') && data.content_base64) {
-        downloadBlob(data.content_base64, data.filename, 'application/json')
-      }
-      if ((format === 'sql' || format === 'both') && data.sql_base64) {
-        downloadBlob(data.sql_base64, data.sql_filename, 'application/sql')
-      }
-      toast.success(format === 'both' ? 'Downloaded JSON + SQL' : `Downloaded ${format.toUpperCase()}`)
-    } catch (e) {
-      toast.error(e.message || 'Backup failed')
-    } finally {
-      setBusyDownload(null)
-    }
-  }
+  const mail = e => { e.preventDefault(); make('mail', { mode: 'email', format: 'sql', emailTo: to.trim() || undefined }, r => toast.success(`The backup is on its way to ${r.sent_to}.`)) }
+  const load = format => make(format, { mode: 'download', format }, r => {
+    if (r.sql_base64) saveFile(r.sql_base64, r.sql_filename, 'application/sql')
+    if (r.content_base64) saveFile(r.content_base64, r.filename, 'application/json')
+    toast.success('The backup is in your downloads.')
+  })
+  const counts = last?.counts, stock = counts && 'inv_movements' in counts
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Backups"
-        description="Capture a snapshot of every business table — JSON for inspection, SQL for direct restore. Daily backup runs automatically; trigger ad-hoc here."
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20">
-              <Clock className="w-4 h-4 text-indigo-400" />
-            </span>
-            <div className="text-xs uppercase tracking-widest text-zinc-500">Schedule</div>
+    <div className="max-w-2xl">
+      <PageHeader title="Backups" description="Every night at 3 o’clock a copy of the data is emailed by itself. Here you can make one at any time." />
+      <div className="space-y-9">
+        <Section id="download" title="Save a copy on this computer">
+          <p className="mb-3 text-soft">Keep it somewhere else too, such as a USB stick. It has names, salaries and amounts in it, so keep it private.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button leftIcon={<Download className="h-4 w-4" />} loading={busy === 'sql'} disabled={!!busy && busy !== 'sql'} onClick={() => load('sql')}>Download backup</Button>
+            <Button variant="subtle" loading={busy === 'json'} disabled={!!busy && busy !== 'json'} onClick={() => load('json')}>To read (JSON)</Button>
+            <Button variant="subtle" loading={busy === 'both'} disabled={!!busy && busy !== 'both'} onClick={() => load('both')}>Both</Button>
           </div>
-          <div className="text-sm font-semibold text-zinc-100">Daily 03:00 Asia/Colombo</div>
-          <div className="text-xs text-zinc-500 mt-1">21:30 UTC. Driven by pg_cron + pg_net.</div>
-        </Card>
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            </span>
-            <div className="text-xs uppercase tracking-widest text-zinc-500">Tables captured</div>
-          </div>
-          <div className="text-sm font-semibold text-zinc-100">23</div>
-          <div className="text-xs text-zinc-500 mt-1">profiles, customers, projects, phases, documents, invoices, expenses, salaries + advances, kanban + assignees &amp; more.</div>
-        </Card>
-        <Card>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20">
-              <Mail className="w-4 h-4 text-amber-400" />
-            </span>
-            <div className="text-xs uppercase tracking-widest text-zinc-500">Default recipient</div>
-          </div>
-          <div className="text-sm font-semibold text-zinc-100 truncate">wkh0000@gmail.com</div>
-          <div className="text-xs text-zinc-500 mt-1">Override below for one-off sends.</div>
-        </Card>
+          <p className="mt-2 text-sm text-soft">The first one is for putting everything back. The JSON file is for looking things up.</p>
+        </Section>
+        <Section id="mail" title="Email a copy">
+          <form onSubmit={mail} className="flex flex-wrap items-end gap-2">
+            <Input label="To" type="email" autoComplete="email" spellCheck={false} value={to} onChange={e => setTo(e.target.value)} hint="Empty: the address the nightly copy goes to." wrapClassName="flex-1 basis-64" />
+            <Button type="submit" variant="subtle" className="mb-[22px] h-10" leftIcon={<Mail className="h-4 w-4" />} loading={busy === 'mail'} disabled={!!busy && busy !== 'mail'}>Email it</Button>
+          </form>
+        </Section>
+        {counts && (
+          <Section id="last" title="In this copy" note={formatBytes(last.sql_size_bytes || last.snapshot_size_bytes)}>
+            {!stock && <p className="mb-3 flex gap-2 rounded bg-warn-soft px-4 py-2.5"><StatusMark mark="late" tone="warn" className="mt-[3px]" /><span><strong className="font-semibold">Inventory is not in it.</strong> The backup program on the server is older than Inventory and has to be renewed once.</span></p>}
+            <dl className="grid gap-x-10 sm:grid-cols-2">
+              {PARTS.filter(([, t]) => t in counts).map(([label, t]) => <div key={t} className="flex justify-between gap-4 border-b border-line py-2"><dt className="text-soft">{label}</dt><dd className="num font-medium">{counts[t].toLocaleString('en-LK')}</dd></div>)}
+            </dl>
+            <p className="mt-3 text-sm text-soft">Uploaded files, such as receipts and PDFs, are not part of a backup. Supabase keeps those.</p>
+          </Section>
+        )}
       </div>
-
-      <Card>
-        <div className="flex items-start gap-3">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 shrink-0">
-            <Database className="w-5 h-5 text-indigo-400" />
-          </span>
-          <div className="flex-1">
-            <h3 className="text-base font-semibold text-zinc-100">Trigger a backup now</h3>
-            <p className="text-sm text-zinc-400">Email the SQL backup to the address below, or download a specific format.</p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
-              <div className="space-y-2">
-                <Input
-                  label="Email to"
-                  type="email"
-                  value={recipient}
-                  onChange={e => setRecipient(e.target.value)}
-                  placeholder="wkh0000@gmail.com"
-                  hint="Leave default to use BACKUP_RECIPIENT secret."
-                />
-                <Button onClick={onEmail} loading={busyEmail} leftIcon={<Mail className="w-4 h-4" />} className="w-full">
-                  Email backup now
-                </Button>
-              </div>
-              <div className="space-y-2 sm:pt-7">
-                <div className="text-xs uppercase tracking-widest text-zinc-500 mb-1">Download</div>
-                <div className="grid grid-cols-3 gap-2">
-                  <Button
-                    onClick={() => onDownload('json')} loading={busyDownload === 'json'}
-                    disabled={busyDownload && busyDownload !== 'json'}
-                    variant="subtle" size="sm" leftIcon={<FileJson className="w-3.5 h-3.5" />}
-                  >
-                    JSON
-                  </Button>
-                  <Button
-                    onClick={() => onDownload('sql')} loading={busyDownload === 'sql'}
-                    disabled={busyDownload && busyDownload !== 'sql'}
-                    variant="subtle" size="sm" leftIcon={<FileCode className="w-3.5 h-3.5" />}
-                  >
-                    SQL
-                  </Button>
-                  <Button
-                    onClick={() => onDownload('both')} loading={busyDownload === 'both'}
-                    disabled={busyDownload && busyDownload !== 'both'}
-                    variant="subtle" size="sm" leftIcon={<Download className="w-3.5 h-3.5" />}
-                  >
-                    Both
-                  </Button>
-                </div>
-                <p className="text-xs text-zinc-500">SQL = INSERT statements wrapped in BEGIN/COMMIT — replay with psql to restore. JSON = pretty-printed for inspection.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {lastResult && (
-        <Card padded={false}>
-          <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-zinc-100">Last backup</h3>
-            <span className="text-xs text-zinc-500">
-              {[
-                lastResult.snapshot_size_bytes ? `JSON ${(lastResult.snapshot_size_bytes / 1024).toFixed(1)} KB` : null,
-                lastResult.sql_size_bytes ? `SQL ${(lastResult.sql_size_bytes / 1024).toFixed(1)} KB` : null
-              ].filter(Boolean).join(' · ')}
-              {lastResult.email_id && <> · email <span className="font-mono">{lastResult.email_id.slice(0, 8)}…</span></>}
-            </span>
-          </div>
-          <Table className="border-0">
-            <THead>
-              <TR><TH>Table</TH><TH align="right">Rows</TH></TR>
-            </THead>
-            <tbody>
-              {Object.entries(lastResult.counts ?? {}).map(([t, n]) => (
-                <TR key={t}>
-                  <TD className="font-mono text-xs">{t}</TD>
-                  <TD align="right" className="tabular-nums">{n}</TD>
-                </TR>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-      )}
     </div>
   )
 }

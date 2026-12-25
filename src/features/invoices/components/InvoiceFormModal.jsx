@@ -1,198 +1,116 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
+import { useEffect, useRef, useState } from 'react'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
 import Select from '@/components/ui/Select'
 import Textarea from '@/components/ui/Textarea'
-import Button from '@/components/ui/Button'
-import InvoiceLineItems from './InvoiceLineItems'
+import { LoadError } from '@/components/ui/EmptyState'
+import { orNull, useForm } from '@/hooks/useForm'
+import { useLoad } from '@/hooks/useLoad'
 import { useToast } from '@/context/ToastContext'
+import { addDays, dayOf, today } from '@/lib/dates'
 import { listCustomers } from '@/features/customers/api'
 import { listProjects } from '@/features/projects/api'
-import { createInvoice, updateInvoice, listInvoiceItems, nextInvoiceNumber, getInvoice } from '../api'
+import { createInvoice, getInvoice, listInvoiceItems, nextInvoiceNumber, paidAt, updateInvoice } from '../api'
+import { invoiceTotals } from '../lib/totals'
+import InvoiceLineItems, { emptyLine } from './InvoiceLineItems'
 import { INVOICE_STATUSES } from './InvoiceStatusBadge'
 
-export default function InvoiceFormModal({ open, onClose, invoice, onSaved }) {
+const formLines = items => items.map(i => ({ description: i.description, quantity: String(Number(i.quantity)), unit_price: String(Number(i.unit_price)), amount: String(Number(i.amount)) }))
+
+/**
+ * invoice: the one to change (at least its id), or nothing for a new one.
+ * start: what a new one begins with: { customerId, projectId } or { copyOf: id }.
+ */
+export default function InvoiceFormModal({ open, onClose, invoice, start, onSaved }) {
   const toast = useToast()
-  const isEdit = !!invoice
-  const [form, setForm] = useState(empty())
-  const [customers, setCustomers] = useState([])
-  const [projects, setProjects] = useState([])
-  const [items, setItems] = useState([])
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
+  const { data: customers = [] } = useLoad('customers', listCustomers)
+  const { data: projects = [] } = useLoad('projects', listProjects)
+  const from = invoice?.id ?? start?.copyOf
 
+  // A row of the list does not have everything. The form opens only with the whole invoice in it,
+  // because saving a half-filled form would wipe the rest.
+  const [got, setGot] = useState({})
+  const [turn, setTurn] = useState(0)
   useEffect(() => {
-    if (!open) return
-    setErrors({})
-    Promise.all([listCustomers(), listProjects()]).then(([cs, ps]) => {
-      setCustomers(cs); setProjects(ps)
-    }).catch(() => {})
-    if (invoice) {
-      // The `invoice` prop comes from listInvoices, which only selects a
-      // subset of columns (no customer_id/project_id/tax_rate/notes). Fetch
-      // the full row so the edit form is seeded with every field — otherwise
-      // Customer + Project show as empty, and saving silently clobbers
-      // tax_rate / notes back to defaults.
-      getInvoice(invoice.id).then(full => {
-        setForm({
-          invoice_no: full.invoice_no,
-          customer_id: full.customer_id ?? '',
-          project_id: full.project_id ?? '',
-          issue_date: full.issue_date ?? today(),
-          due_date: full.due_date ?? '',
-          status: full.status ?? 'draft',
-          tax_rate: full.tax_rate ?? 0,
-          notes: full.notes ?? ''
-        })
-      }).catch(() => {
-        // Best-effort fallback to whatever the list row gave us.
-        setForm({
-          invoice_no: invoice.invoice_no,
-          customer_id: invoice.customer_id ?? invoice.customer?.id ?? '',
-          project_id: invoice.project_id ?? invoice.project?.id ?? '',
-          issue_date: invoice.issue_date ?? today(),
-          due_date: invoice.due_date ?? '',
-          status: invoice.status ?? 'draft',
-          tax_rate: invoice.tax_rate ?? 0,
-          notes: invoice.notes ?? ''
-        })
-      })
-      listInvoiceItems(invoice.id).then(setItems).catch(() => setItems([]))
-    } else {
-      // fetch a fresh invoice number
-      nextInvoiceNumber().then(no => {
-        setForm({ ...empty(), invoice_no: no, issue_date: today() })
-      }).catch(() => setForm({ ...empty(), invoice_no: 'INV-PENDING', issue_date: today() }))
-      setItems([{ description: '', quantity: 1, unit_price: 0, amount: 0 }])
+    if (!open || !from) return
+    let alive = true
+    setGot({})
+    Promise.all([getInvoice(from), listInvoiceItems(from)]).then(
+      ([full, items]) => alive && setGot(full ? { id: from, full, items } : { error: new Error('This invoice was deleted.') }),
+      error => alive && setGot({ error }))
+    return () => { alive = false }
+  }, [open, from, turn])
+  const ready = open && (!from || got.id === from)
+  const number = useRef(null)
+
+  const f = useForm(ready, () => {
+    number.current = null
+    const old = from ? got.full : null, copy = old && !invoice
+    const project = projects.find(p => p.id === start?.projectId)
+    return {
+      customer_id: old?.customer_id ?? start?.customerId ?? project?.customer_id ?? '', project_id: old?.project_id ?? start?.projectId ?? '',
+      issue_date: copy || !old ? today() : old.issue_date, due_date: copy || !old ? '' : old.due_date ?? '',
+      status: copy || !old ? 'draft' : old.status, paid_on: (!copy && dayOf(old?.paid_at)) || today(),
+      tax_rate: String(Number(old?.tax_rate ?? 0)), notes: old?.notes ?? '', items: old ? formLines(got.items) : [emptyLine()]
     }
-  }, [open, invoice])
+  })
+  const v = f.form
 
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.customer_id) errs.customer_id = 'Customer is required'
-    if (!form.issue_date) errs.issue_date = 'Issue date is required'
-    if (form.due_date && form.due_date < form.issue_date) errs.due_date = 'Due date must be after issue date'
-    if (items.length === 0) errs.items = 'Add at least one line item'
-    setErrors(errs)
-    if (Object.keys(errs).length) {
-      if (errs.items) toast.error(errs.items)
-      return
-    }
-
-    const subtotal = items.reduce((s, it) => s + Number(it.amount ?? 0), 0)
-    const tax_amount = +(subtotal * (Number(form.tax_rate ?? 0) / 100)).toFixed(2)
-    const total = subtotal + tax_amount
-
-    const payload = {
-      invoice_no: form.invoice_no,
-      customer_id: form.customer_id,
-      project_id: form.project_id || null,
-      issue_date: form.issue_date,
-      due_date: form.due_date || null,
-      status: form.status,
-      tax_rate: Number(form.tax_rate ?? 0),
-      tax_amount, subtotal, total,
-      notes: form.notes?.trim() || null
-    }
-
-    setSubmitting(true)
-    try {
-      const saved = isEdit
-        ? await updateInvoice({ id: invoice.id, invoice: payload, items })
-        : await createInvoice({ invoice: payload, items })
-      toast.success(isEdit ? 'Invoice updated' : `Invoice ${saved.invoice_no} created`)
+  const save = () => f.submit(
+    v => {
+      const used = v.items.filter(i => i.description.trim() || Number(i.amount))
+      return {
+        customer_id: !v.customer_id && 'Who is this invoice for?', issue_date: !v.issue_date && 'Choose the day of the invoice.',
+        due_date: v.due_date && v.due_date < v.issue_date && 'This is before the day of the invoice.',
+        paid_on: v.status === 'paid' && !v.paid_on && 'When was it paid?', tax_rate: Number(v.tax_rate) > 100 && 'At most 100%.',
+        items: !used.length ? 'Add at least one line.' : used.some(i => !i.description.trim()) && 'Every line needs a few words about what it is for.'
+      }
+    },
+    async v => {
+      const items = v.items.filter(i => i.description.trim()).map(i => ({ ...i, description: i.description.trim() }))
+      const { subtotal, tax, total } = invoiceTotals(items, v.tax_rate)
+      const values = {
+        customer_id: v.customer_id, project_id: v.project_id || null, issue_date: v.issue_date, due_date: v.due_date || null, status: v.status,
+        paid_at: v.status === 'paid' ? paidAt(v.paid_on, invoice && got.full.paid_at) : null, tax_rate: Number(v.tax_rate || 0), tax_amount: tax, subtotal, total, notes: orNull(v.notes)
+      }
+      if (!invoice) number.current ??= await nextInvoiceNumber() // the same one when saving is tried again
+      const saved = invoice ? await updateInvoice({ id: invoice.id, invoice: values, items }) : await createInvoice({ invoice: { invoice_no: number.current, ...values }, items })
+      toast.success(invoice ? `${saved.invoice_no} is saved.` : `${saved.invoice_no} is ready.`)
       onSaved?.(saved)
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
+    }, 'The invoice was not saved.')
 
+  const theirs = projects.filter(p => !v.customer_id || p.customer_id === v.customer_id)
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? `Edit ${invoice.invoice_no}` : 'New Invoice'}
-      width="xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Create invoice'}</Button>
-        </>
-      }
+    <FormModal
+      open={open} onClose={onClose} form={f} onSubmit={save} width="xl" submitDisabled={!ready}
+      title={invoice ? `Edit ${invoice.invoice_no ?? 'invoice'}` : 'New invoice'} description={invoice ? undefined : 'It gets its number when you save it.'} submitLabel={invoice ? 'Save' : 'Create invoice'}
     >
-      <form onSubmit={onSubmit} className="space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Input label="Invoice number" value={form.invoice_no} disabled hint="Auto-generated" />
-          <Select
-            label="Status"
-            value={form.status}
-            onChange={set('status')}
-            options={INVOICE_STATUSES}
-          />
-          <Input
-            label="Tax rate %"
-            type="number" step="0.01" min="0" max="100"
-            value={form.tax_rate}
-            onChange={set('tax_rate')}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Select
-            label="Customer *"
-            value={form.customer_id}
-            onChange={set('customer_id')}
-            placeholder="Select a customer"
-            error={errors.customer_id}
-            options={customers.map(c => ({ value: c.id, label: c.company ? `${c.name} — ${c.company}` : c.name }))}
-          />
-          <Select
-            label="Project (optional)"
-            value={form.project_id}
-            onChange={set('project_id')}
-            placeholder="None"
-            options={projects.filter(p => !form.customer_id || p.customer_id === form.customer_id).map(p => ({ value: p.id, label: p.name }))}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Input label="Issue date *" type="date" value={form.issue_date} onChange={set('issue_date')} error={errors.issue_date} />
-          <Input label="Due date" type="date" value={form.due_date} onChange={set('due_date')} error={errors.due_date} />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-zinc-300 uppercase tracking-wide mb-2">Line items</label>
-          <InvoiceLineItems
-            items={items}
-            onChange={setItems}
-            taxRate={form.tax_rate}
-            onTaxRateChange={(v) => setForm(f => ({ ...f, tax_rate: v }))}
-          />
-        </div>
-
-        <Textarea label="Notes" value={form.notes} onChange={set('notes')} rows={3} placeholder="Payment terms, references, etc." />
-      </form>
-    </Modal>
+      {got.error && from ? <LoadError error={got.error} what="this invoice" onRetry={() => setTurn(t => t + 1)} />
+        : !ready ? <div role="status" aria-label="Loading" className="space-y-4 py-2">{[1, 2, 3, 4].map(i => <span key={i} className="bone h-10 w-full" />)}</div>
+        : <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select
+              label="Customer" placeholder="Choose a customer" options={customers.map(c => ({ value: c.id, label: c.company ? `${c.company} (${c.name})` : c.name }))} {...f.field('customer_id')}
+              onChange={e => f.set(x => ({ customer_id: e.target.value, project_id: projects.find(p => p.id === x.project_id)?.customer_id === e.target.value ? x.project_id : '' }))}
+            />
+            <Select
+              label="Project" optional placeholder="None" options={theirs.map(p => ({ value: p.id, label: p.name }))} {...f.field('project_id')}
+              onChange={e => f.set(x => ({ project_id: e.target.value, customer_id: x.customer_id || projects.find(p => p.id === e.target.value)?.customer_id || '' }))}
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Input label="Date" type="date" required {...f.field('issue_date')} />
+            <div>
+              <Input label="Pay by" optional type="date" min={v.issue_date} {...f.field('due_date')} />
+              {v.issue_date && <div className="mt-1 flex gap-1 text-sm">{[7, 14, 30].map(n => <button key={n} type="button" className="btn h-6 px-1.5 text-sm font-normal text-link hover:bg-accent-soft" onClick={() => f.set({ due_date: addDays(v.issue_date, n) })}>{n} days</button>)}</div>}
+            </div>
+            <Select label="Status" options={INVOICE_STATUSES} {...f.field('status')} />
+            {v.status === 'paid' && <Input label="Paid on" type="date" required max={today()} hint="Cashflow counts it on this day." {...f.field('paid_on')} />}
+          </div>
+          <InvoiceLineItems items={v.items} onChange={items => f.set({ items })} taxRate={v.tax_rate} onTaxRate={f.field('tax_rate').onChange} error={f.errors.items} />
+          <Textarea label="Notes" optional rows={2} hint="Printed at the end of the invoice." {...f.field('notes')} />
+        </>}
+    </FormModal>
   )
 }
-
-function empty() {
-  return {
-    invoice_no: '',
-    customer_id: '',
-    project_id: '',
-    issue_date: '',
-    due_date: '',
-    status: 'draft',
-    tax_rate: 0,
-    notes: ''
-  }
-}
-
-function today() { return new Date().toISOString().slice(0, 10) }

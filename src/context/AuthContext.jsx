@@ -1,136 +1,100 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { forgetAll } from '@/hooks/useLoad'
 
 const AuthContext = createContext(null)
+
+// The link in the "forgot password" email signs the person in and says so in the address.
+// Read it before the Supabase client cleans the address up.
+const arrived = new URLSearchParams(window.location.hash.slice(1))
+const RECOVERING = 'weddzpm.new-password'
+if (arrived.get('type') === 'recovery') sessionStorage.setItem(RECOVERING, '1')
+/** 'expired' when the person came with an email link that no longer works. */
+export const linkProblem = arrived.get('error_code') ? 'expired' : null
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
+  const [profileError, setProfileError] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [recovering, setRecovering] = useState(() => sessionStorage.getItem(RECOVERING) === '1')
+  const userId = session?.user?.id ?? null
 
-  const loadProfile = useCallback(async (userId) => {
-    if (!userId) { setProfile(null); return }
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single()
-      if (error) {
-        console.warn('[auth] profile load failed:', error.message)
-        setProfile(null)
-      } else {
-        setProfile(data)
-      }
-    } catch (e) {
-      console.warn('[auth] profile load threw:', e?.message)
-      setProfile(null)
-    }
-  }, [])
-
-  // ---- Auth state subscription ----
-  // CRITICAL: do NOT await any Supabase calls inside this callback. The
-  // Supabase client holds an internal auth lock during the callback, and any
-  // awaited query also tries to acquire it — that deadlock leaves the page
-  // hanging on a hard refresh.
-  // We just record the session here. Profile is loaded by a separate effect
-  // below that watches `session`.
+  // Never await a Supabase call inside this callback: the client holds its auth lock while it runs,
+  // and a query waits for the same lock, so the page would hang on a hard refresh.
   useEffect(() => {
     let mounted = true
-
-    // Pull whatever the SDK has cached without awaiting (returns immediately
-    // from localStorage; no auth lock involved if listener isn't running yet).
     supabase.auth.getSession()
-      .then(({ data: { session } }) => {
-        if (!mounted) return
-        setSession(session)
-        setLoading(false)
-      })
+      .then(({ data }) => { if (mounted) { setSession(data.session); setLoading(false) } })
       .catch(() => { if (mounted) setLoading(false) })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      // synchronous: just record. NO awaiting Supabase calls here.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
       if (!mounted) return
-      setSession(newSession)
+      if (event === 'PASSWORD_RECOVERY') { sessionStorage.setItem(RECOVERING, '1'); setRecovering(true) }
+      if (event === 'SIGNED_OUT') { forgetAll(); sessionStorage.removeItem(RECOVERING); setRecovering(false) }
+      setSession(next)
       setLoading(false)
     })
-
-    return () => {
-      mounted = false
-      subscription.unsubscribe()
-    }
+    return () => { mounted = false; subscription.unsubscribe() }
   }, [])
-
-  // ---- Profile loader ----
-  // Runs when session changes. Awaits are safe here because we're outside
-  // the auth lock.
-  useEffect(() => {
-    if (session?.user) {
-      loadProfile(session.user.id)
-    } else {
-      setProfile(null)
-    }
-  }, [session, loadProfile])
-
-  const signIn = useCallback(async (email, password) => {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) throw error
-    return data
-  }, [])
-
-  const signUp = useCallback(async (email, password, fullName) => {
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { full_name: fullName ?? '' } }
-    })
-    if (error) throw error
-    return data
-  }, [])
-
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut()
-  }, [])
-
-  const sendPasswordReset = useCallback(async (email) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/login`
-    })
-    if (error) throw error
-  }, [])
-
-  const updateOwnProfile = useCallback(async (updates) => {
-    if (!profile) return
-    const { data, error } = await supabase
-      .from('profiles')
-      .update(updates)
-      .eq('id', profile.id)
-      .select()
-      .single()
-    if (error) throw error
-    setProfile(data)
-    return data
-  }, [profile])
 
   const refreshProfile = useCallback(async () => {
-    if (session?.user) await loadProfile(session.user.id)
-  }, [session, loadProfile])
+    if (!userId) return
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).single()
+    if (error) { console.warn('[auth] profile load failed:', error.message); setProfileError(error) }
+    else { setProfile(data); setProfileError(null) }
+  }, [userId])
 
-  const value = {
+  // Once per person, not on every quiet renewal of their session.
+  useEffect(() => {
+    setProfile(p => (p?.id === userId ? p : null))
+    setProfileError(null)
+    refreshProfile().catch(setProfileError)
+  }, [userId, refreshProfile])
+
+  const value = useMemo(() => ({
     session,
     user: session?.user ?? null,
     profile,
+    profileError,
     role: profile?.role ?? null,
     isSuperAdmin: profile?.role === 'super_admin',
-    isAuthed: !!session?.user,
+    isAuthed: !!userId,
     loading,
-    signIn,
-    signUp,
-    signOut,
-    sendPasswordReset,
-    updateOwnProfile,
-    refreshProfile
-  }
+    recovering,
+    refreshProfile,
+    async signIn(email, password) {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) throw error
+      return data
+    },
+    async signUp(email, password, fullName) {
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName ?? '' } } })
+      if (error) throw error
+      return data
+    },
+    async signOut() {
+      forgetAll()
+      const { error } = await supabase.auth.signOut()
+      if (error) throw error
+    },
+    async sendPasswordReset(email) {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` })
+      if (error) throw error
+    },
+    async setPassword(password) {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw error
+      sessionStorage.removeItem(RECOVERING)
+      setRecovering(false)
+    },
+    async updateOwnProfile(updates) {
+      if (!profile) return
+      const { data, error } = await supabase.from('profiles').update(updates).eq('id', profile.id).select().single()
+      if (error) throw error
+      setProfile(data)
+      return data
+    }
+  }), [session, userId, profile, profileError, loading, recovering, refreshProfile])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

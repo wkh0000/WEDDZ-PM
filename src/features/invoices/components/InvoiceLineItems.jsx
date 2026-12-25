@@ -1,152 +1,60 @@
-import { Trash2, Plus } from 'lucide-react'
-import Button from '@/components/ui/Button'
-import { formatLKR } from '@/lib/format'
+import { Plus, X } from 'lucide-react'
+import Button, { IconButton } from '@/components/ui/Button'
+import { NumberField } from '@/components/ui/Input'
+import Money from '@/components/ui/Money'
+import { round2 } from '@/features/inventory/lib/money'
+import { invoiceTotals, lineAmount } from '../lib/totals'
 
-// Shared visible-field styling so the user can immediately tell a cell
-// is editable. The old `bg-transparent` look made qty/unit_price feel
-// like static text, and Amount was a `<span>` so it couldn't be
-// changed at all — both reported as confusing.
-const FIELD = 'bg-white/[0.04] border border-white/10 rounded px-1.5 py-1 text-sm text-zinc-100 ' +
-  'hover:border-white/20 focus:border-indigo-400/60 focus:bg-white/[0.06] focus:outline-none ' +
-  'disabled:opacity-60 disabled:cursor-not-allowed'
+export const emptyLine = () => ({ description: '', quantity: '1', unit_price: '', amount: '' })
+const COLS = 'sm:grid-cols-[minmax(0,1fr)_72px_128px_136px_32px]'
 
-export default function InvoiceLineItems({ items, onChange, taxRate, onTaxRateChange, readOnly = false }) {
-  /** Patch qty/unit_price/description → amount = qty × unit_price. */
-  function update(index, patch) {
-    const next = items.map((it, i) => {
-      if (i !== index) return it
-      const merged = { ...it, ...patch }
-      const q = Number(merged.quantity ?? 0)
-      const p = Number(merged.unit_price ?? 0)
-      merged.amount = +(q * p).toFixed(2)
-      return merged
-    })
-    onChange(next)
-  }
-
-  /**
-   * Set the line's amount directly. Derives unit_price from the typed
-   * amount and the current quantity (qty defaults to 1 if zero), so
-   * amount = qty × unit_price stays consistent. This lets the user
-   * enter "1500" once for a flat-fee line instead of being forced to
-   * pick a qty and unit price.
-   */
-  function setAmount(index, raw) {
-    const next = items.map((it, i) => {
-      if (i !== index) return it
-      const a = Number(raw)
-      if (!Number.isFinite(a)) return { ...it, amount: 0 }
-      const q = Number(it.quantity ?? 0) > 0 ? Number(it.quantity) : 1
-      const u = +(a / q).toFixed(2)
-      return { ...it, quantity: q, unit_price: u, amount: +a.toFixed(2) }
-    })
-    onChange(next)
-  }
-
-  function remove(index) { onChange(items.filter((_, i) => i !== index)) }
-  function add() { onChange([...items, { description: '', quantity: 1, unit_price: 0, amount: 0 }]) }
-
-  const subtotal = items.reduce((s, it) => s + Number(it.amount ?? 0), 0)
-  const taxAmount = +(subtotal * (Number(taxRate ?? 0) / 100)).toFixed(2)
-  const total = subtotal + taxAmount
-
-  return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-white/10 overflow-hidden">
-        {/* Outer scroll wrapper — keeps the 12-col grid usable on
-            phones without collapsing the schema. min-w on rows sets
-            the breakpoint where horizontal scroll kicks in. */}
-        <div className="overflow-x-auto">
-        <div className="min-w-[480px] grid grid-cols-12 gap-2 px-3 py-2 bg-white/[0.04] text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-          <div className="col-span-6">Description</div>
-          <div className="col-span-2 text-right">Qty</div>
-          <div className="col-span-2 text-right">Unit price</div>
-          <div className="col-span-2 text-right">Amount</div>
-        </div>
-        <div className="divide-y divide-white/5">
-          {items.length === 0 && (
-            <div className="px-3 py-6 text-center text-sm text-zinc-500">No items yet. Add one below.</div>
-          )}
-          {items.map((it, i) => (
-            <div key={i} className="min-w-[480px] grid grid-cols-12 gap-2 px-3 py-2 items-center">
-              <input
-                disabled={readOnly}
-                value={it.description ?? ''}
-                onChange={e => update(i, { description: e.target.value })}
-                placeholder="Service / item"
-                className={`col-span-6 ${FIELD} placeholder:text-zinc-500`}
-              />
-              <input
-                disabled={readOnly}
-                type="number" step="1" min="0"
-                value={it.quantity ?? ''}
-                onChange={e => update(i, { quantity: e.target.value })}
-                className={`col-span-2 ${FIELD} text-right tabular-nums`}
-              />
-              <input
-                disabled={readOnly}
-                type="number" step="0.01" min="0"
-                value={it.unit_price ?? ''}
-                onChange={e => update(i, { unit_price: e.target.value })}
-                className={`col-span-2 ${FIELD} text-right tabular-nums`}
-              />
-              <div className="col-span-2 flex items-center justify-end gap-1.5">
-                <input
-                  disabled={readOnly}
-                  type="number" step="0.01" min="0"
-                  value={it.amount ?? ''}
-                  onChange={e => setAmount(i, e.target.value)}
-                  title="Editable — sets unit price = amount / qty"
-                  className={`flex-1 min-w-0 ${FIELD} text-right tabular-nums font-medium`}
-                />
-                {!readOnly && (
-                  <button onClick={() => remove(i)} aria-label="Remove line"
-                    className="text-zinc-500 hover:text-rose-400 p-1 rounded shrink-0">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        </div>
-      </div>
-      {!readOnly && (
-        <Button type="button" size="sm" variant="subtle" leftIcon={<Plus className="w-3.5 h-3.5" />} onClick={add}>Add line item</Button>
-      )}
-
-      <div className="flex justify-end">
-        <div className="w-full sm:w-72 space-y-2 text-sm">
-          <Row label="Subtotal" value={formatLKR(subtotal)} />
-          <div className="flex items-center justify-between gap-2 pb-1">
-            <label className="text-zinc-400">Tax</label>
-            <div className="flex items-center gap-1.5">
-              <input
-                disabled={readOnly}
-                type="number" step="0.01" min="0" max="100"
-                value={taxRate ?? 0}
-                onChange={e => onTaxRateChange(e.target.value)}
-                className="w-16 bg-white/[0.04] border border-white/10 rounded px-2 py-1 text-zinc-100 text-right focus:outline-none focus:border-indigo-400/60 tabular-nums"
-              />
-              <span className="text-zinc-500 text-xs">%</span>
-              <span className="text-zinc-100 tabular-nums w-24 text-right">{formatLKR(taxAmount)}</span>
-            </div>
-          </div>
-          <div className="border-t border-white/10 pt-2 flex items-center justify-between">
-            <span className="font-semibold text-zinc-100">Total</span>
-            <span className="text-lg font-semibold text-zinc-100 tabular-nums">{formatLKR(total)}</span>
-          </div>
-        </div>
-      </div>
-    </div>
+/** What is charged. Quantity times price gives the amount; typing an amount gives the price instead. */
+export default function InvoiceLineItems({ items, onChange, taxRate, onTaxRate, error }) {
+  const { subtotal, tax, total } = invoiceTotals(items, taxRate)
+  const put = (i, patch) => onChange(items.map((it, n) => {
+    if (n !== i) return it
+    const next = { ...it, ...patch }
+    if ('amount' in patch) {
+      const q = Number(next.quantity) > 0 ? Number(next.quantity) : 1
+      return { ...next, quantity: String(q), unit_price: patch.amount === '' ? '' : String(round2(Number(patch.amount) / q)) }
+    }
+    return { ...next, amount: next.unit_price === '' ? '' : String(lineAmount(next.quantity, next.unit_price)) }
+  }))
+  const box = (i, key, label, more) => (
+    <NumberField hideLabel label={`${label}, line ${i + 1}`} min={0} step="0.01" value={items[i][key] ?? ''} onChange={e => put(i, { [key]: e.target.value })} {...more} />
   )
-}
-
-function Row({ label, value }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-zinc-400">{label}</span>
-      <span className="text-zinc-100 tabular-nums">{value}</span>
-    </div>
+    <fieldset>
+      <legend className="sr-only">Lines</legend>
+      <div aria-hidden="true" className={`hidden gap-2 pb-1 text-sm font-medium sm:grid ${COLS}`}>
+        <span>What for</span><span className="text-right">Quantity</span><span className="text-right">Price each</span><span className="text-right">Amount</span><span />
+      </div>
+      <ul className="space-y-2 max-sm:divide-y max-sm:divide-line">
+        {items.map((it, i) => (
+          <li key={i} className={`grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1.1fr)] gap-2 max-sm:pt-2 ${COLS}`}>
+            <div className="flex items-start gap-1 max-sm:col-span-3">
+              <input value={it.description} onChange={e => put(i, { description: e.target.value })} aria-label={`What for, line ${i + 1}`} aria-invalid={error && !it.description.trim() ? true : undefined} placeholder="What for" className="field field-h h-10 px-3" />
+              <IconButton icon={X} label={`Remove line ${i + 1}`} className="mt-1 sm:hidden" disabled={items.length === 1} onClick={() => onChange(items.filter((_, n) => n !== i))} />
+            </div>
+            {box(i, 'quantity', 'Quantity')}
+            {box(i, 'unit_price', 'Price each', { placeholder: '0.00' })}
+            {box(i, 'amount', 'Amount', { placeholder: '0.00' })}
+            <IconButton icon={X} label={`Remove line ${i + 1}`} className="mt-1 hidden sm:inline-flex" disabled={items.length === 1} onClick={() => onChange(items.filter((_, n) => n !== i))} />
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="mt-1.5 text-sm text-bad">{error}</p>}
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
+        <Button size="sm" variant="ghost" className="-ml-2" leftIcon={<Plus className="h-4 w-4" />} onClick={() => onChange([...items, emptyLine()])}>Add a line</Button>
+        <dl className="w-full space-y-1.5 sm:mr-10 sm:w-72">
+          <div className="flex items-center justify-between"><dt className="text-soft">Subtotal</dt><dd><Money value={subtotal} /></dd></div>
+          <div className="flex items-center justify-between gap-3">
+            <dt className="flex items-center gap-2 text-soft"><span id="tax">Tax</span><NumberField hideLabel label="Tax in percent" min={0} step="0.01" suffix="%" value={taxRate} onChange={onTaxRate} className="w-10" /></dt>
+            <dd><Money value={tax} /></dd>
+          </div>
+          <div className="grand-total flex items-center justify-between pt-1.5 text-md font-semibold"><dt>Total</dt><dd aria-live="polite"><Money value={total} /></dd></div>
+        </dl>
+      </div>
+    </fieldset>
   )
 }

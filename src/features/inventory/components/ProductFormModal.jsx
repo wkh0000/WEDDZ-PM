@@ -1,105 +1,72 @@
-import { useEffect, useState } from 'react'
-import Modal from '@/components/ui/Modal'
-import Button from '@/components/ui/Button'
+import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import Check from '@/components/ui/Check'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
 import Select from '@/components/ui/Select'
 import Textarea from '@/components/ui/Textarea'
+import { orNull, useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
+import { cn } from '@/lib/cn'
 import { saveProduct } from '../api'
 
-const EMPTY = {
-  name: '', sku: '', category: 'Hardware', brand_model: '', unit: 'pcs', price: '', kind: 'hardware',
-  is_stock: true, is_free: false, track_serials: false, warranty_months: '', warranty_label: 'warranty',
-  low_stock_threshold: '0', invoice_detail: '', dn_name: '', dn_detail: '', components: '', active: true, sort_order: '100'
-}
+const text = v => (v == null ? '' : String(v))
 
-export function Check({ label, checked, onChange, hint }) {
-  return (
-    <label className="flex items-start gap-2.5 text-sm text-zinc-200 cursor-pointer">
-      <input type="checkbox" className="mt-0.5 accent-indigo-500" checked={checked} onChange={e => onChange(e.target.checked)} />
-      <span>{label}{hint && <span className="block text-xs text-zinc-500">{hint}</span>}</span>
-    </label>
-  )
-}
-
-export default function ProductFormModal({ open, onClose, product, onSaved }) {
+export default function ProductFormModal({ open, onClose, product: p, categories = [], onSaved }) {
   const toast = useToast()
-  const [f, setF] = useState(EMPTY)
-  const [busy, setBusy] = useState(false)
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }))
-
-  useEffect(() => {
-    if (!open) return
-    setF(product ? {
-      ...EMPTY, ...product,
-      price: product.price ?? '', warranty_months: product.warranty_months ?? '', warranty_label: product.warranty_label ?? 'warranty',
-      low_stock_threshold: String(product.low_stock_threshold ?? 0), sort_order: String(product.sort_order ?? 100),
-      sku: product.sku ?? '', brand_model: product.brand_model ?? '', invoice_detail: product.invoice_detail ?? '',
-      dn_name: product.dn_name ?? '', dn_detail: product.dn_detail ?? '',
-      components: (product.dn_components ?? []).map(c => c.name).join('\n')
-    } : EMPTY)
-  }, [open, product])
-
-  async function submit(e) {
-    e.preventDefault()
-    if (!f.name.trim()) { toast.error('Name is required'); return }
-    setBusy(true)
-    try {
-      const software = f.kind === 'software'
-      await saveProduct({
-        ...(product ? { id: product.id } : {}),
-        name: f.name.trim(), sku: f.sku.trim() || null, category: f.category.trim() || 'Hardware',
-        brand_model: f.brand_model.trim() || null, unit: f.unit, kind: f.kind,
-        price: f.is_free ? 0 : (f.price === '' ? null : Number(f.price)),
-        is_stock: software ? false : f.is_stock, is_free: f.is_free, track_serials: !software && f.track_serials,
-        warranty_months: f.warranty_months === '' ? null : parseInt(f.warranty_months, 10),
-        warranty_label: f.warranty_months === '' ? null : f.warranty_label,
-        low_stock_threshold: parseInt(f.low_stock_threshold, 10) || 0,
-        invoice_detail: f.invoice_detail.trim() || null, dn_name: f.dn_name.trim() || null, dn_detail: f.dn_detail.trim() || null,
-        dn_components: f.components.split('\n').map(s => s.trim()).filter(Boolean).map(name => ({ name })),
-        active: f.active, sort_order: parseInt(f.sort_order, 10) || 100
-      })
-      toast.success(product ? 'Product updated' : 'Product added')
-      onSaved?.(); onClose()
-    } catch (err) {
-      toast.error(err.message || 'Could not save the product')
-    } finally { setBusy(false) }
-  }
-
+  const [more, setMore] = useState(false)
+  const f = useForm(open, () => ({
+    name: p?.name ?? '', sku: p?.sku ?? '', category: p?.category ?? 'Hardware', brand_model: p?.brand_model ?? '', unit: p?.unit ?? 'pcs', price: p?.price == null ? '' : String(Number(p.price)), kind: p?.kind ?? 'hardware',
+    is_stock: p?.is_stock ?? true, is_free: p?.is_free ?? false, track_serials: p?.track_serials ?? false, warranty_months: text(p?.warranty_months), warranty_label: p?.warranty_label ?? 'warranty', low_stock_threshold: p?.low_stock_threshold ? String(p.low_stock_threshold) : '',
+    invoice_detail: p?.invoice_detail ?? '', dn_name: p?.dn_name ?? '', dn_detail: p?.dn_detail ?? '', set: (p?.dn_components ?? []).map(c => c.name).join('\n'), active: p?.active ?? true, sort_order: text(p?.sort_order ?? 100)
+  }))
+  const v = f.form, soft = v.kind === 'software'
+  const save = () => f.submit(v => ({ name: !v.name.trim() && 'Give it a name.' }), async v => {
+    await saveProduct({
+      ...(p && { id: p.id }), name: v.name.trim(), sku: orNull(v.sku), category: v.category.trim() || 'Hardware', brand_model: orNull(v.brand_model), unit: v.unit, kind: v.kind, price: v.is_free ? 0 : v.price === '' ? null : Number(v.price),
+      is_stock: !soft && v.is_stock, is_free: v.is_free, track_serials: !soft && v.track_serials, warranty_months: v.warranty_months === '' ? null : Number(v.warranty_months), warranty_label: v.warranty_months === '' ? null : v.warranty_label,
+      low_stock_threshold: Number(v.low_stock_threshold || 0), invoice_detail: orNull(v.invoice_detail), dn_name: orNull(v.dn_name), dn_detail: orNull(v.dn_detail),
+      dn_components: v.set.split('\n').map(s => s.trim()).filter(Boolean).map(name => ({ name })), active: v.active, sort_order: Number(v.sort_order) || 100
+    })
+    toast.success(p ? 'Product saved.' : 'Product added.')
+    await onSaved?.()
+    onClose()
+  }, 'The product was not saved.')
   return (
-    <Modal open={open} onClose={onClose} width="lg" title={product ? 'Edit product' : 'New product'}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={busy}>Save</Button></>}>
-      <form onSubmit={submit} className="space-y-4">
-        <Input label="Name (as printed on invoices)" value={f.name} onChange={e => set('name', e.target.value)} />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Input label="SKU" value={f.sku} onChange={e => set('sku', e.target.value)} />
-          <Input label="Category" value={f.category} onChange={e => set('category', e.target.value)} />
-          <Select label="Type" value={f.kind} onChange={e => set('kind', e.target.value)} options={[{ value: 'hardware', label: 'Hardware' }, { value: 'software', label: 'Software / service' }]} />
-          <Select label="Unit" value={f.unit} onChange={e => set('unit', e.target.value)} options={['pcs', 'set', 'roll', 'm'].map(u => ({ value: u, label: u }))} />
+    <FormModal open={open} onClose={onClose} form={f} onSubmit={save} width="lg" title={p ? 'Edit product' : 'Add product'} submitLabel={p ? 'Save' : 'Add product'}>
+      <Input label="Name" hint="As it is printed on invoices." {...f.field('name')} />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Selling price" optional type="number" min={0} step="0.01" prefix="LKR" disabled={v.is_free} hint="Empty: no price yet." {...f.field('price')} />
+        <Select label="It is" options={[{ value: 'hardware', label: 'A thing' }, { value: 'software', label: 'Software or work' }]} {...f.field('kind')} />
+        <Input label="Code" optional {...f.field('sku')} />
+      </div>
+      <div className="grid gap-x-4 sm:grid-cols-2">
+        {!soft && <Check label="Count it in stock" hint="Off for things like staff ID cards." {...f.tick('is_stock')} />}
+        <Check label="Given for free" hint="Invoices say “Free”." {...f.tick('is_free')} />
+        {!soft && <Check label="It has a serial number" hint="Asked for when it is delivered." {...f.tick('track_serials')} />}
+        <Check label="We still sell it" hint="Off hides it from new documents." {...f.tick('active')} />
+      </div>
+      {!soft && <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Warn when fewer than" optional type="number" step={1} min={0} align="left" {...f.field('low_stock_threshold')} />
+        <Input label="Cover in months" optional type="number" step={1} min={0} align="left" {...f.field('warranty_months')} />
+        <Select label="Called" options={[{ value: 'warranty', label: 'Warranty' }, { value: 'guarantee', label: 'Guarantee' }]} {...f.field('warranty_label')} />
+      </div>}
+      <button type="button" aria-expanded={more} onClick={() => setMore(m => !m)} className="btn -ml-2 h-8 px-2 text-link hover:bg-accent-soft">Text on documents, and more<ChevronDown className={cn('h-4 w-4 transition-transform duration-200 motion-reduce:transition-none', more && 'rotate-180')} aria-hidden="true" /></button>
+      {more && <div className="space-y-4">
+        <Input label="Small line on invoices" optional placeholder="With screen protector, pouch and charging dock" {...f.field('invoice_detail')} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Name on delivery notes" optional hint="Empty: the same name." {...f.field('dn_name')} />
+          <Input label="Small line on delivery notes" optional {...f.field('dn_detail')} />
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Input label="Price (Rs.)" type="number" min="0" step="0.01" value={f.price} disabled={f.is_free} onChange={e => set('price', e.target.value)} hint="Blank = not priced yet" />
-          <Input label="Brand / model" value={f.brand_model} onChange={e => set('brand_model', e.target.value)} />
-          <Input label="Cover (months)" type="number" min="0" value={f.warranty_months} onChange={e => set('warranty_months', e.target.value)} />
-          <Select label="Cover type" value={f.warranty_label} onChange={e => set('warranty_label', e.target.value)} options={[{ value: 'warranty', label: 'Warranty' }, { value: 'guarantee', label: 'Guarantee' }]} />
+        {!soft && <Textarea label="It is a set with" optional rows={3} hint="One thing on each line. They are listed on delivery notes." {...f.field('set')} />}
+        <div className="grid gap-4 sm:grid-cols-4">
+          <Input label="Category" list="product-categories" {...f.field('category')} />
+          <Input label="Brand or model" optional {...f.field('brand_model')} />
+          <Select label="Counted in" options={[{ value: 'pcs', label: 'pieces' }, { value: 'set', label: 'sets' }, { value: 'roll', label: 'rolls' }, { value: 'm', label: 'metres' }]} {...f.field('unit')} />
+          <Input label="Place in lists" type="number" step={1} min={0} align="left" hint="Small numbers first." {...f.field('sort_order')} />
+          <datalist id="product-categories">{categories.map(c => <option key={c} value={c} />)}</datalist>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Input label="Low-stock warning below" type="number" min="0" value={f.low_stock_threshold} onChange={e => set('low_stock_threshold', e.target.value)} />
-          <Input label="Sort order" type="number" value={f.sort_order} onChange={e => set('sort_order', e.target.value)} />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Check label="Stock item" hint="Counted in the office/vehicle ledger" checked={f.kind !== 'software' && f.is_stock} onChange={v => set('is_stock', v)} />
-          <Check label="Free item" hint="Prints “Free” on invoices (e.g. ID cards)" checked={f.is_free} onChange={v => set('is_free', v)} />
-          <Check label="Track serial numbers" checked={f.track_serials} onChange={v => set('track_serials', v)} />
-          <Check label="Active" checked={f.active} onChange={v => set('active', v)} />
-        </div>
-        <Input label="Invoice sub-line (optional)" value={f.invoice_detail} onChange={e => set('invoice_detail', e.target.value)} placeholder="e.g. With tempered glass screen protector, pouch and charging dock" />
-        <div className="grid grid-cols-2 gap-3">
-          <Input label="Delivery note name" value={f.dn_name} onChange={e => set('dn_name', e.target.value)} placeholder="Defaults to the name" />
-          <Input label="Delivery note sub-line" value={f.dn_detail} onChange={e => set('dn_detail', e.target.value)} />
-        </div>
-        <Textarea label="Set contents — one per line (listed under it on delivery notes)" rows={3} value={f.components} onChange={e => set('components', e.target.value)} />
-      </form>
-    </Modal>
+      </div>}
+    </FormModal>
   )
 }

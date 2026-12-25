@@ -2,58 +2,238 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+  The look comes from the WEDDZ IT letterhead: a navy band with a thin red rule, a pale strip with the
+  details, hairlines, and figures that line up on the right.
+
+  Colour has a job here. Navy is structure. Blue is what can be pressed or is selected. Red means late or
+  dangerous, amber means waiting, green means paid or done, and none of them is ever the only sign.
+*/
+
+@property --from-l { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --from-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
+
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
+    --page: 255 255 255;   --side: 241 244 249;   --well: 230 236 245;   --raised: 255 255 255;  --field: 255 255 255;
+    --line: 220 227 238;   --edge: 126 139 163;   --ink: 23 35 59;       --soft: 83 96 121;      --link: 27 85 192;
+    --accent: 31 95 214;   --accent-deep: 26 80 184;  --accent-ink: 255 255 255;  --accent-soft: 231 239 252;
+    --band: 22 43 84;      --band-well: 36 64 122;    --band-ink: 255 255 255;    --band-soft: 190 203 226;  --band-edge: 22 43 84;
+    --rule: 215 38 61;
+    --good: 15 107 70;     --good-soft: 227 243 234;
+    --warn: 132 80 0;      --warn-soft: 252 240 218;
+    --bad: 180 27 48;      --bad-soft: 251 233 235;   --bad-fill: 194 35 58;
+    --ring: 23 35 59;      --shade: 23 35 59;
+    --person-back: .9 .045; --person-text: .4 .09;
+    --money-in: 31 95 214; --money-out: 194 98 14;  /* told apart by colour-blind eyes too: checked, not guessed */
   }
-  html, body, #root {
-    height: 100%;
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --page: 17 27 45;      --side: 12 20 35;      --well: 31 45 71;      --raised: 24 36 58;     --field: 13 22 38;
+    --line: 39 54 80;      --edge: 108 125 156;   --ink: 233 238 247;    --soft: 165 179 203;    --link: 141 181 255;
+    --accent: 58 114 222;  --accent-deep: 47 100 203; --accent-ink: 255 255 255;  --accent-soft: 28 49 87;
+    --band: 22 43 84;      --band-well: 38 67 126;    --band-ink: 255 255 255;    --band-soft: 190 203 226;  --band-edge: 70 102 164;
+    --rule: 226 58 80;
+    --good: 116 211 166;   --good-soft: 21 56 45;
+    --warn: 240 190 104;   --warn-soft: 59 44 16;
+    --bad: 255 149 161;    --bad-soft: 69 26 36;      --bad-fill: 201 58 78;
+    --ring: 255 255 255;   --shade: 0 0 0;
+    --person-back: .38 .06; --person-text: .9 .05;
+    --money-in: 94 147 242; --money-out: 201 119 43;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding: 72px 0 96px;
+    @apply bg-page;
   }
   body {
-    font-feature-settings: "ss01", "cv11";
+    @apply bg-page text-ink font-sans text-base;
+    min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li, dd { text-wrap: pretty; overflow-wrap: break-word; }
+  a, button, label, summary, select, input, textarea, [role='button'], [role='menuitem'], [role='tab'] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { user-select: none; -webkit-user-select: none; }
+
+  :focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+  .on-band :focus-visible { outline-color: #fff; }
+  [tabindex='-1']:focus-visible { outline: none; }
+
+  input, select, textarea { font: inherit; color: inherit; }
+  ::placeholder { color: rgb(var(--soft)); opacity: 1; }
+  input[type='search']::-webkit-search-cancel-button { display: none; }
+  input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+  /* iPhones zoom into any field with smaller letters than this. */
+  @media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
+  @media (pointer: fine) { html { overscroll-behavior: none; } }
+}
+
+@layer components {
+  /* ---- letters ---- */
+  .wide { font-stretch: 112%; letter-spacing: -0.015em; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .money-cur, .money-cents { @apply text-soft font-normal; }
+  .money-cents { font-size: .92em; }
+
+  /* ---- controls ---- */
+  .btn {
+    @apply relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded border border-transparent font-medium;
+    transition: background-color 150ms, border-color 150ms, color 150ms, scale 140ms cubic-bezier(.23, 1, .32, 1);
+  }
+  .btn:active:not(:disabled, [aria-disabled='true']) { scale: .97; }
+  .btn:disabled, .btn[data-off] { @apply cursor-not-allowed opacity-50; }
+  .field {
+    @apply w-full min-w-0 rounded border border-edge bg-field text-ink;
+    transition: border-color 120ms;
+  }
+  .field:hover:not(:disabled) { border-color: rgb(var(--soft)); }
+  .field:focus-visible, .field:focus-within { @apply border-accent; outline: 2px solid rgb(var(--accent)); outline-offset: -1px; }
+  .field[aria-invalid='true'], .field[data-bad] { @apply border-bad; }
+  .field[aria-invalid='true']:focus-visible, .field[data-bad]:focus-within { outline-color: rgb(var(--bad)); }
+  .field:disabled, .field[data-disabled] { @apply cursor-not-allowed bg-side text-soft; }
+  @media (pointer: coarse) {
+    .btn { min-height: 44px; }
+    .btn-icon { min-width: 44px; }
+    .field-h { min-height: 46px; }
   }
 
-  /* Scrollbar — subtle, dark */
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 9999px;
+  /* Tick boxes, round choices and switches: the browser's own, in our colours. */
+  .tick {
+    @apply m-0 inline-grid h-[18px] w-[18px] shrink-0 cursor-pointer appearance-none place-content-center rounded-sm border border-edge bg-field;
+    transition: background-color 120ms, border-color 120ms;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.16);
+  .tick[type='radio'] { @apply rounded-full; }
+  .tick::after { content: ''; width: 10px; height: 10px; scale: 0; background: rgb(var(--accent-ink)); clip-path: polygon(14% 47%, 0 62%, 38% 100%, 100% 18%, 85% 5%, 36% 69%); transition: scale 140ms cubic-bezier(.23, 1, .32, 1); }
+  .tick[type='radio']::after { width: 8px; height: 8px; border-radius: 50%; clip-path: none; }
+  .tick:checked { @apply border-accent bg-accent; }
+  .tick:checked::after { scale: 1; }
+  .tick:disabled { @apply cursor-not-allowed opacity-50; }
+
+  /* ---- a row of short choices: the pill's front edge leaves first, the back edge catches up ---- */
+  .glide { position: absolute; pointer-events: none; }
+  .glide::before {
+    --from-l: var(--l, 0px); --from-r: var(--r, 9999px);
+    content: ''; position: absolute; inset: 0; background: var(--glide, rgb(var(--raised)));
+    clip-path: inset(0 var(--from-r) 0 var(--from-l) round var(--glide-r, 5px));
+  }
+  .glide[data-to='right']::before { transition: --from-r .2s cubic-bezier(.2, 0, 0, 1), --from-l .34s cubic-bezier(.4, 0, .1, 1); }
+  .glide[data-to='left']::before { transition: --from-l .2s cubic-bezier(.2, 0, 0, 1), --from-r .34s cubic-bezier(.4, 0, .1, 1); }
+
+  /* ---- tables. On a phone every row folds into two lines: what it is and how much, then the details ---- */
+  .tbl { @apply w-full border-collapse text-left; }
+  .tbl th { @apply h-9 whitespace-nowrap bg-side px-3 text-sm font-medium text-soft; }
+  .tbl th:first-child { @apply rounded-l; } .tbl th:last-child { @apply rounded-r; }
+  .tbl td { @apply h-12 border-b border-line px-3 py-2 align-middle; }
+  .tbl tbody tr:last-child td { @apply border-b-0; }
+  .tbl [data-num] { @apply text-right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbl [data-mid] { @apply text-center; }
+  .tbl .money-cur { display: none; }
+  /* Something to press is at least 24px high, also when the words are small. */
+  .tbl td :is(a, button):not(.btn, [role]) { display: inline-block; padding-block: 3px; margin-block: -3px; }
+  .tbl tr[data-link] { cursor: pointer; }
+  @media (hover: hover) and (pointer: fine) { .tbl tr[data-link]:hover td { background: rgb(var(--side) / .7); } }
+  .tbl tfoot td { @apply h-11 border-b-0 border-t border-ink font-semibold; }
+
+  /* In a narrow place the headings may wrap, the gaps shrink, and the columns named in `drop` step aside. */
+  .tbl-box { container-type: inline-size; }
+  @media (min-width: 640px) {
+    @container (max-width: 880px) {
+      .tbl th { @apply h-auto whitespace-normal px-1.5 py-2 align-bottom leading-tight; }
+      .tbl td { @apply px-1.5; }
+    }
+    @container (max-width: 790px) {
+      .tbl[data-drop~='2'] tr > :nth-child(2), .tbl[data-drop~='3'] tr > :nth-child(3), .tbl[data-drop~='4'] tr > :nth-child(4),
+      .tbl[data-drop~='5'] tr > :nth-child(5), .tbl[data-drop~='6'] tr > :nth-child(6), .tbl[data-drop~='7'] tr > :nth-child(7),
+      .tbl[data-drop~='8'] tr > :nth-child(8) { display: none; }
+    }
   }
 
-  /* Focus ring default */
-  *:focus-visible {
-    outline: 2px solid rgb(129 140 248 / 0.7);
-    outline-offset: 2px;
-    border-radius: 4px;
+  @media (max-width: 639px) {
+    .tbl, .tbl tbody, .tbl tfoot { display: block; }
+    .tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .tbl tr {
+      @apply relative flex flex-wrap items-baseline gap-x-2 border-b border-line py-3;
+    }
+    .tbl tbody tr:last-child { @apply border-b-0; }
+    .tbl tr:has(> [data-at='end']) { @apply pr-11; }
+    .tbl td { @apply block h-auto border-0 p-0 text-left; background: none !important; }
+    .tbl td:not([data-at]) { @apply text-sm text-soft; order: 3; }
+    .tbl [data-at='title'] { @apply min-w-0 text-base; flex: 1 1 55%; order: 1; }
+    .tbl [data-at='value'] { @apply text-base text-right; order: 2; margin-left: auto; }
+    .tbl [data-at='break'] { @apply text-sm text-soft; order: 3; flex-basis: 100%; }
+    .tbl [data-at='end'] { position: absolute; right: -6px; top: 4px; }
+    .tbl [data-at='hide'], .tbl td:empty { display: none; }
+    .tbl td:not([data-at]):not(:empty) ~ td:not([data-at]):not(:empty)::before { content: '\2009'; }
+    .tbl .money-cur { display: inline; }
+    .tbl tfoot tr { @apply border-b-0 border-t border-ink; }
+  }
+
+  /* ---- bookkeeping: one line above a total, two below the last one ---- */
+  .total-line { @apply border-t border-ink; }
+  .grand-total { @apply border-t border-ink pb-1.5; border-bottom: 3px double rgb(var(--ink)); }
+
+  /* ---- the letterhead's pale strip ---- */
+  .strip { @apply border-t-2 border-band-edge bg-side; }
+
+  /* ---- waiting: shapes of what is coming, shown only when it takes a moment ---- */
+  .bone { @apply block rounded-sm bg-well; opacity: 0; animation: bone-in 200ms 160ms both, bone 1.6s 360ms ease-in-out infinite; }
+
+  /* ---- things that open and close ---- */
+  .shade { background: rgb(8 15 32 / .48); transition: opacity 180ms ease-out; }
+  .shade[data-closing] { opacity: 0; transition: opacity 140ms ease-in; }
+  .dialog { transition: opacity 200ms ease-out, transform 260ms cubic-bezier(.23, 1, .32, 1); }
+  .dialog[data-closing] { opacity: 0; transform: scale(.98); transition: opacity 130ms ease-in, transform 130ms ease-in; }
+  .drawer { transition: transform 320ms cubic-bezier(.32, .72, 0, 1); }
+  .drawer[data-closing] { transform: translateX(100%); transition: transform 210ms cubic-bezier(.4, 0, .6, 1); }
+  .sheet { transition: transform 340ms cubic-bezier(.32, .72, 0, 1); }
+  .sheet[data-closing] { transform: translateY(100%); transition: transform 210ms cubic-bezier(.4, 0, .6, 1); }
+  .menu { transform-origin: var(--ox, 50%) var(--oy, 0); transition: opacity 120ms ease-out, transform 190ms cubic-bezier(.23, 1, .32, 1); }
+  .menu[data-closing] { opacity: 0; transform: scale(.97); transition: opacity 100ms ease-in, transform 100ms ease-in; }
+  .toast { transition: opacity 200ms ease-out, transform 260ms cubic-bezier(.23, 1, .32, 1); }
+  .toast[data-closing] { opacity: 0; transform: translateY(6px); transition: opacity 140ms ease-in, transform 140ms ease-in; }
+  .unfold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 240ms cubic-bezier(.23, 1, .32, 1); }
+  .unfold[data-open='true'] { grid-template-rows: 1fr; }
+  .unfold > * { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 240ms; }
+  .unfold[data-open='true'] > * { visibility: visible; }
+  @starting-style {
+    .shade { opacity: 0; }
+    .dialog { opacity: 0; transform: translateY(8px) scale(.98); }
+    .drawer { transform: translateX(100%); }
+    .sheet { transform: translateY(100%); }
+    .menu { opacity: 0; transform: scale(.94); }
+    .toast { opacity: 0; transform: translateY(12px); }
   }
 }
 
 @layer utilities {
-  .glass {
-    @apply bg-white/[0.04] border border-white/10 backdrop-blur-md;
-  }
-  .glass-strong {
-    @apply bg-white/[0.07] border border-white/15 backdrop-blur-md;
-  }
-  .ring-soft {
-    @apply ring-1 ring-white/10;
-  }
-  .text-balance {
-    text-wrap: balance;
-  }
+  .pb-safe { padding-bottom: max(var(--pb, 0px), env(safe-area-inset-bottom)); }
+  .px-safe { padding-left: max(var(--px, 0px), env(safe-area-inset-left)); padding-right: max(var(--px, 0px), env(safe-area-inset-right)); }
+  .scroll-calm { overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(var(--edge) / .5) transparent; }
 }
 
-/* Print-only adjustments — used later by InvoicePrintPage */
+@keyframes bone-in { to { opacity: 1; } }
+@keyframes bone { 50% { opacity: .55; } }
+@keyframes shake { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
+
+/* With reduced motion things still fade, but nothing travels. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { scroll-behavior: auto !important; }
+  .dialog, .drawer, .sheet, .menu, .toast { transform: none !important; transition: opacity 120ms linear !important; }
+  .drawer[data-closing], .sheet[data-closing] { opacity: 0; }
+  .btn:active { scale: 1 !important; }
+  .glide::before, .unfold, .unfold > *, .tick::after { transition: none !important; }
+  .bone { animation: bone-in 200ms 160ms both; }
+  @starting-style { .drawer, .sheet { opacity: 0; } }
+}
+
 @media print {
-  body {
-    background: white !important;
-    color: black !important;
-  }
   .no-print { display: none !important; }
+  html, body { background: #fff !important; }
 }

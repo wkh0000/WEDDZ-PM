@@ -75,7 +75,7 @@ function drawHeadingIntro(doc, vm, s, bandBottom) {
 }
 
 // ================= INVOICE =================
-const SEC = { band: 15.1, head: 15.0, descW: 330, base: 10.6, descPitch: 11.2, detailDy: 11.7, detailPitch: 9.6, tail: 4.7, totalDy: 10.7, gapAfter: 20.7 }
+const SEC = { band: 15.1, head: 15.0, descW: 330, base: 10.6, descPitch: 11.2, detailDy: 11.7, detailPitch: 9.6, tail: 4.7, totalDy: 10.7, moreDy: 13, gapAfter: 20.7 }
 
 function measureInvoiceRow(doc, row) {
   font(doc, 'normal', 9.1)
@@ -114,29 +114,38 @@ function renderInvoice(flow) {
   sections.forEach((sec, i) => {
     const title = `${String.fromCharCode(65 + i)}. ${String(sec.label || '').toUpperCase()}`
     const rows = sec.rows.map(r => ({ ...r, m: measureInvoiceRow(doc, r) }))
-    const total = SEC.band + SEC.head + rows.reduce((a, r) => a + r.m.h, 0) + SEC.totalDy + 4
+    const band = sec.plain ? 0 : SEC.band
+    const more = sec.more || []
+    const endH = SEC.totalDy + more.length * SEC.moreDy + 4
+    const total = band + SEC.head + rows.reduce((a, r) => a + r.m.h, 0) + endH
     // Keep a section together when it fits on a fresh page; otherwise start here and break between rows.
-    if (!flow.fits(total) && (total <= FULL_PAGE || !flow.fits(SEC.band + SEC.head + rows.slice(0, 2).reduce((a, r) => a + r.m.h, 0)))) flow.newPage()
-    drawSectionBand(doc, flow.y, title, sec.note)
-    drawItemsHeader(doc, flow.y + SEC.band)
-    flow.y += SEC.band + SEC.head
+    if (!flow.fits(total) && (total <= FULL_PAGE || !flow.fits(band + SEC.head + rows.slice(0, 2).reduce((a, r) => a + r.m.h, 0)))) flow.newPage()
+    if (band) drawSectionBand(doc, flow.y, title, sec.note)
+    drawItemsHeader(doc, flow.y + band)
+    flow.y += band + SEC.head
     rows.forEach((row, ri) => {
       const isLast = ri === rows.length - 1
-      const need = row.m.h + (isLast ? SEC.totalDy + 4 : 0)
+      const need = row.m.h + (isLast ? endH : 0)
       if (!flow.fits(need)) {
         flow.newPage()
-        drawSectionBand(doc, flow.y, title, [sec.note, 'continued'].filter(Boolean).join(' · '))
-        drawItemsHeader(doc, flow.y + SEC.band)
-        flow.y += SEC.band + SEC.head
+        if (band) drawSectionBand(doc, flow.y, title, [sec.note, 'continued'].filter(Boolean).join(' · '))
+        drawItemsHeader(doc, flow.y + band)
+        flow.y += band + SEC.head
       }
       drawInvoiceRow(doc, flow.y, row)
       flow.y += row.m.h
       hline(doc, L, R, flow.y, isLast ? C.navy : C.rule, 0.4)
     })
-    const by = flow.y + SEC.totalDy
+    let by = flow.y + SEC.totalDy
     font(doc, 'bold', 9.1, C.navy)
     put(doc, sec.totalLabel, 471.8, by, { align: 'right' })
     put(doc, formatAmount(sec.total), 548.2, by, { align: 'right' })
+    for (const line of more) {
+      by += SEC.moreDy
+      font(doc, 'normal', 9.1, C.text)
+      put(doc, line.label, 471.8, by, { align: 'right' })
+      put(doc, formatAmount(line.amount), 548.2, by, { align: 'right' })
+    }
     flow.y = by + SEC.gapAfter
   })
 

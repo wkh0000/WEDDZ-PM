@@ -1,58 +1,61 @@
 import { forwardRef } from 'react'
+import { Link } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import Spinner from './Spinner'
 
 const variants = {
-  primary: 'bg-indigo-500 hover:bg-indigo-400 active:bg-indigo-600 text-white border-indigo-500 shadow-glow',
-  subtle:  'bg-white/[0.06] hover:bg-white/10 text-zinc-100 border-white/10',
-  ghost:   'bg-transparent hover:bg-white/5 text-zinc-200 border-transparent',
-  outline: 'bg-transparent hover:bg-white/5 text-zinc-200 border-white/15',
-  danger:  'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/30',
-  success: 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+  primary: 'bg-accent text-accent-ink hover:bg-accent-deep',
+  subtle:  'border-line bg-page text-ink hover:border-edge hover:bg-side',
+  outline: 'border-line bg-page text-ink hover:border-edge hover:bg-side',
+  ghost:   'text-link hover:bg-accent-soft',
+  quiet:   'text-soft hover:bg-well hover:text-ink',
+  danger:  'text-bad hover:bg-bad-soft',
+  remove:  'bg-bad-fill text-white hover:brightness-90',
+  success: 'bg-good-soft text-good hover:brightness-95 dark:hover:brightness-110'
 }
-
 const sizes = {
-  xs: 'h-7 px-2.5 text-xs',
-  sm: 'h-8 px-3 text-sm',
-  md: 'h-10 px-4 text-sm',
-  lg: 'h-11 px-5 text-base'
+  xs: 'h-7 px-2 text-sm',
+  sm: 'h-8 px-2.5 text-sm',
+  md: 'h-9 px-3.5 text-base',
+  lg: 'h-11 px-5 text-md'
 }
 
+/**
+ * Give it `to` and it is a link that looks like a button. While `loading`, the words stay,
+ * the icon turns into a spinner and further presses are ignored.
+ */
 const Button = forwardRef(function Button(
-  {
-    className,
-    variant = 'primary',
-    size = 'md',
-    loading = false,
-    leftIcon,
-    rightIcon,
-    children,
-    disabled,
-    type = 'button',
-    ...props
-  },
-  ref
+  { className, variant = 'primary', size = 'md', loading = false, leftIcon, rightIcon, children, disabled, type = 'button', to, onClick, ...props }, ref
 ) {
+  const look = cn('btn', variants[variant], sizes[size], className)
+  const inside = <>
+    {loading ? <Spinner size="sm" label="" /> : leftIcon}
+    {children}
+    {!loading && rightIcon}
+  </>
+  if (to && !disabled) return <Link ref={ref} to={to} className={look} onClick={onClick} {...props}>{inside}</Link>
   return (
     <button
-      ref={ref}
-      type={type}
-      disabled={disabled || loading}
-      className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg border font-medium transition-all duration-150',
-        'disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950',
-        variants[variant],
-        sizes[size],
-        className
-      )}
+      ref={ref} type={type} className={look} disabled={disabled}
+      aria-busy={loading || undefined} aria-disabled={loading || undefined}
+      onClick={loading ? e => e.preventDefault() : onClick}
       {...props}
     >
-      {loading ? <Spinner size={size === 'lg' ? 'sm' : 'sm'} /> : leftIcon}
-      {children}
-      {!loading && rightIcon}
+      {inside}
     </button>
   )
 })
-
 export default Button
+
+/** A button with only a picture on it. `label` is its name, for the tooltip and for screen readers. */
+export const IconButton = forwardRef(function IconButton({ label, icon: Icon, className, size = 'md', ...props }, ref) {
+  return (
+    <button
+      ref={ref} type="button" aria-label={label} title={label}
+      className={cn('btn btn-icon text-soft hover:bg-well hover:text-ink', size === 'sm' ? 'h-7 w-7' : 'h-8 w-8', className)}
+      {...props}
+    >
+      <Icon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+    </button>
+  )
+})

@@ -1,158 +1,94 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Users, FolderKanban, FileText, Wallet, ArrowUpRight, Calendar } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
-import StatCard from '@/components/ui/StatCard'
-import Card from '@/components/ui/Card'
-import EmptyState from '@/components/ui/EmptyState'
-import Spinner from '@/components/ui/Spinner'
 import Button from '@/components/ui/Button'
+import { Section } from '@/components/ui/Card'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import Money from '@/components/ui/Money'
+import Stats from '@/components/ui/Stats'
+import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
 import { useAuth } from '@/context/AuthContext'
-import { useToast } from '@/context/ToastContext'
-import { formatLKR, formatLKRCompact, formatDate } from '@/lib/format'
-import { dashboardSummary, recentProjects, upcomingInvoices } from '../api'
-import { projectStatusBadge } from '@/features/projects/components/ProjectStatusBadge'
-import { invoiceStatusBadge } from '@/features/invoices/components/InvoiceStatusBadge'
+import { useLoad } from '@/hooks/useLoad'
+import { useTitle } from '@/hooks/usePage'
+import { count, formatMonth } from '@/lib/format'
+import { nearDay, thisMonth } from '@/lib/dates'
+import { ProjectStatus } from '@/features/projects/components/ProjectStatusBadge'
+import { loadDashboard } from '../api'
+
+const customerName = c => c ? c.company || c.name : null
+const more = 'rounded px-2 py-1 text-sm font-medium text-link hover:bg-accent-soft'
 
 export default function DashboardPage() {
   const { profile } = useAuth()
-  const toast = useToast()
-  const [summary, setSummary] = useState(null)
-  const [projects, setProjects] = useState([])
-  const [invoices, setInvoices] = useState([])
-  const [loading, setLoading] = useState(true)
+  const { data: d, error, loading, reload } = useLoad('dashboard', loadDashboard)
+  const { year, month } = thisMonth()
+  useTitle('Dashboard')
 
-  useEffect(() => { document.title = 'Dashboard · WEDDZ PM'; load() }, [])
-
-  async function load() {
-    setLoading(true)
-    try {
-      const [s, p, i] = await Promise.all([
-        dashboardSummary(),
-        recentProjects(5),
-        upcomingInvoices(14)
-      ])
-      setSummary(s); setProjects(p); setInvoices(i)
-    } catch (err) {
-      toast.error(err.message || 'Failed to load dashboard')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const firstName = (profile?.full_name || profile?.email || 'there').split(' ')[0]
+  const first = (profile.full_name || profile.email).split(/[\s@]/)[0]
+  const day = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+  if (error && !d) return <LoadError error={error} onRetry={reload} what="the dashboard" />
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
-        title={`Hi ${firstName}`}
-        description="Here's what's happening across WEDDZ IT this month."
+        title={`Hello ${first}`} description={day}
+        actions={<>
+          <Button to="/expenses?new=1" variant="subtle" leftIcon={<Plus className="h-4 w-4" />}>Add expense</Button>
+          <Button to="/invoices?new=1" leftIcon={<Plus className="h-4 w-4" />}>New invoice</Button>
+        </>}
       />
+      <Stats loading={loading} items={[
+        { label: 'Unpaid invoices', value: <Money value={d?.unpaidTotal} />, note: d && count(d.unpaidCount, 'invoice'), to: '/invoices?status=unpaid' },
+        { label: `Spent in ${formatMonth(year, month).split(' ')[0]}`, value: <Money value={d?.spent} />, note: 'so far this month', to: '/expenses' },
+        { label: 'Active projects', value: d?.activeProjects, to: '/projects?status=active' },
+        { label: 'Customers', value: d?.customers, to: '/customers' }
+      ]} />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div>
-          <StatCard icon={Users} label="Customers" value={summary?.customers ?? 0} loading={loading} tone="indigo" />
-        </div>
-        <div>
-          <StatCard icon={FolderKanban} label="Active Projects" value={summary?.activeProjects ?? 0} loading={loading} tone="emerald" />
-        </div>
-        <div>
-          <StatCard
-            icon={FileText}
-            label="Unpaid Invoices"
-            value={loading ? '' : formatLKRCompact(summary?.unpaidTotal ?? 0)}
-            hint={summary && `${summary.unpaidCount} ${summary.unpaidCount === 1 ? 'invoice' : 'invoices'} pending`}
-            loading={loading}
-            tone="amber"
-          />
-        </div>
-        <div>
-          <StatCard
-            icon={Wallet}
-            label="This Month's Expenses"
-            value={loading ? '' : formatLKRCompact(summary?.monthlyExpenses ?? 0)}
-            loading={loading}
-            tone="rose"
-          />
-        </div>
+      <div className="mt-8 grid gap-x-10 gap-y-9 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Section id="projects" title="Projects" note="latest changes first" actions={<Link to="/projects" className={more}>All projects</Link>}>
+          {loading ? <TableBones cols={3} rows={5} />
+            : !d.projects.length ? <EmptyState title="No projects yet" description="A project holds the work, the invoices and the costs for one customer." action={<Button to="/projects?new=1">New project</Button>} />
+            : (
+              <Table label="Projects changed last">
+                <THead><TH>Project</TH><TH>Status</TH><TH align="right">Budget (LKR)</TH></THead>
+                <TBody>
+                  {d.projects.map(p => (
+                    <TR key={p.id} to={`/projects/${p.slug}`}>
+                      <TD at="title">
+                        <Link to={`/projects/${p.slug}`} className="font-medium">{p.name}</Link>
+                        <div className="text-sm text-soft">{customerName(p.customer) ?? 'Our own'}</div>
+                      </TD>
+                      <TD><ProjectStatus status={p.status} /></TD>
+                      <TD at="value" align="right">{Number(p.budget) ? <Money value={p.budget} /> : <span className="text-soft">—</span>}</TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+        </Section>
+
+        <Section id="due" title="Due in the next 14 days" actions={<Link to="/invoices" className={more}>All invoices</Link>}>
+          {loading ? <TableBones cols={2} rows={3} />
+            : !d.due.length ? <EmptyState title="Nothing is due" description="No invoice has its last day in the next two weeks." className="py-10" />
+            : (
+              <Table label="Invoices due soon">
+                <THead><TH>Invoice</TH><TH>Due</TH><TH align="right">Total (LKR)</TH></THead>
+                <TBody>
+                  {d.due.map(i => (
+                    <TR key={i.id} to={`/invoices/${i.invoice_no}`}>
+                      <TD at="title">
+                        <Link to={`/invoices/${i.invoice_no}`} className="num font-medium">{i.invoice_no}</Link>
+                        <div className="text-sm text-soft">{customerName(i.customer) ?? 'No customer'}{i.status === 'draft' && ', draft'}</div>
+                      </TD>
+                      <TD className="whitespace-nowrap">{nearDay(i.due_date)}</TD>
+                      <TD at="value" align="right"><Money value={i.total} /></TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+        </Section>
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Recent projects */}
-        <Card padded={false} className="lg:col-span-2">
-          <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-zinc-100">Recent projects</h3>
-            <Link to="/projects" className="text-xs text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1">
-              See all <ArrowUpRight className="w-3 h-3" />
-            </Link>
-          </div>
-          {loading ? (
-            <div className="p-12 flex justify-center"><Spinner size="md" /></div>
-          ) : projects.length === 0 ? (
-            <div className="p-10 text-center text-sm text-zinc-500">
-              No projects yet. <Link to="/projects" className="text-indigo-400 hover:text-indigo-300">Create one</Link>.
-            </div>
-          ) : (
-            <div className="divide-y divide-white/5">
-              {projects.map(p => (
-                <Link
-                  key={p.id} to={`/projects/${p.slug}`}
-                  className="flex items-center justify-between px-5 py-3.5 hover:bg-white/[0.03] transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-zinc-100 truncate">{p.name}</div>
-                    <div className="text-xs text-zinc-500 mt-0.5">
-                      {p.customer ? (p.customer.company || p.customer.name) : 'Internal'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-sm text-zinc-300 tabular-nums">{formatLKR(p.budget)}</span>
-                    {projectStatusBadge(p.status)}
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        {/* Upcoming invoices */}
-        <Card padded={false}>
-          <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-zinc-100">Upcoming due</h3>
-            <Link to="/invoices" className="text-xs text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1">
-              All invoices <ArrowUpRight className="w-3 h-3" />
-            </Link>
-          </div>
-          {loading ? (
-            <div className="p-12 flex justify-center"><Spinner size="md" /></div>
-          ) : invoices.length === 0 ? (
-            <div className="p-10 text-center text-sm text-zinc-500">No invoices due in the next 14 days.</div>
-          ) : (
-            <div className="divide-y divide-white/5">
-              {invoices.map(i => (
-                <Link
-                  key={i.id} to={`/invoices/${i.invoice_no}`}
-                  className="flex items-center justify-between px-5 py-3 hover:bg-white/[0.03] transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="font-mono text-sm font-medium text-zinc-100">{i.invoice_no}</div>
-                    <div className="text-xs text-zinc-500 truncate">
-                      {i.customer ? (i.customer.company || i.customer.name) : '—'}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-sm text-zinc-200 tabular-nums">{formatLKR(i.total)}</div>
-                    <div className="text-xs text-zinc-500 mt-0.5 inline-flex items-center gap-1">
-                      <Calendar className="w-3 h-3" />
-                      {formatDate(i.due_date)}
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
-    </div>
+    </>
   )
 }

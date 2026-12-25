@@ -1,66 +1,47 @@
-import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
-import { Mail, ArrowLeft } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import Input from '@/components/ui/Input'
 import Button from '@/components/ui/Button'
-import AuthLayout from './AuthLayout'
 import { useAuth } from '@/context/AuthContext'
-import { useToast } from '@/context/ToastContext'
+import { sayAuth } from '@/lib/errors'
+import { useTitle } from '@/hooks/usePage'
+import AuthLayout, { FormNote, inlineLink } from './AuthLayout'
 
 export default function ForgotPasswordPage() {
   const { sendPasswordReset } = useAuth()
-  const toast = useToast()
-  const [email, setEmail] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [email, setEmail] = useState(useLocation().state?.email ?? '')
+  const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
+  const [error, setError] = useState({})
+  useTitle('Reset password')
 
-  useEffect(() => { document.title = 'Reset password · WEDDZ PM' }, [])
-
-  async function onSubmit(e) {
+  async function submit(e) {
     e.preventDefault()
-    if (!email) return
-    setSubmitting(true)
-    try {
-      await sendPasswordReset(email)
-      setSent(true)
-      toast.success('Reset link sent. Check your email.')
-    } catch (err) {
-      toast.error(err.message || 'Failed to send reset link')
-    } finally {
-      setSubmitting(false)
-    }
+    if (!email.trim()) return setError({ email: 'Type the email address you sign in with.' })
+    setBusy(true)
+    try { await sendPasswordReset(email.trim()); setSent(true) }
+    catch (err) { setError({ form: sayAuth(err) }) }
+    finally { setBusy(false) }
   }
 
   return (
     <AuthLayout
-      title="Reset password"
-      subtitle={sent ? 'Check your inbox for a reset link.' : 'Enter your email and we will send a reset link.'}
-      footer={
-        <Link to="/login" className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-medium">
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to sign in
-        </Link>
-      }
+      title={sent ? 'Check your email' : 'Reset your password'}
+      subtitle={sent ? undefined : 'We send you a link. It opens a page where you choose a new password.'}
+      footer={<Link to="/login" className={inlineLink}>Back to sign in</Link>}
     >
-      {!sent ? (
-        <form onSubmit={onSubmit} className="space-y-4">
-          <Input
-            label="Email"
-            type="email"
-            autoComplete="email"
-            leftIcon={<Mail className="w-4 h-4" />}
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            placeholder="you@company.com"
-            autoFocus
-          />
-          <Button type="submit" loading={submitting} className="w-full" size="lg">
-            Send reset link
-          </Button>
-        </form>
-      ) : (
-        <div className="text-sm text-zinc-300">
-          A reset link has been sent to <span className="text-zinc-100 font-medium">{email}</span>. Click it from your inbox to set a new password.
+      {sent ? (
+        <div role="status" className="space-y-4">
+          <p>If <strong className="font-semibold">{email.trim()}</strong> has an account here, the link is on its way. It works once, for one hour.</p>
+          <p className="text-soft">Nothing after a few minutes? Look in the spam folder, or try again.</p>
+          <Button variant="subtle" className="w-full" onClick={() => setSent(false)}>Send it again</Button>
         </div>
+      ) : (
+        <form onSubmit={submit} noValidate className="space-y-4">
+          <FormNote>{error.form}</FormNote>
+          <Input label="Email" name="email" type="email" autoComplete="username" spellCheck={false} autoCapitalize="none" autoFocus value={email} onChange={e => { setEmail(e.target.value); setError({}) }} error={error.email} />
+          <Button type="submit" loading={busy} className="w-full" size="lg">Send the link</Button>
+        </form>
       )}
     </AuthLayout>
   )

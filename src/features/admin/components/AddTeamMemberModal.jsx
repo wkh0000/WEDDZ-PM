@@ -1,125 +1,55 @@
-import { useState, useEffect } from 'react'
-import { Mail, User, Lock, Shield, Wand2, Copy, Check } from 'lucide-react'
-import Modal from '@/components/ui/Modal'
-import Input from '@/components/ui/Input'
-import Select from '@/components/ui/Select'
+import { useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import Button from '@/components/ui/Button'
-import { createTeamMember, generateTempPassword, setProfileRole } from '../api'
-import { useToast } from '@/context/ToastContext'
+import FormModal from '@/components/ui/FormModal'
+import Input from '@/components/ui/Input'
+import Modal from '@/components/ui/Modal'
+import { useForm } from '@/hooks/useForm'
+import { createTeamMember, generateTempPassword, updateProfile } from '../api'
+import RoleChoice from './RoleChoice'
 
+/** Makes the login, then shows once what has to be handed over. */
 export default function AddTeamMemberModal({ open, onClose, onCreated }) {
-  const toast = useToast()
-  const [email, setEmail] = useState('')
-  const [fullName, setFullName] = useState('')
-  const [password, setPassword] = useState('')
-  const [role, setRole] = useState('member')
-  const [submitting, setSubmitting] = useState(false)
-  const [errors, setErrors] = useState({})
+  const f = useForm(open, () => ({ email: '', full_name: '', password: generateTempPassword(), role: 'member' }))
+  const [made, setMade] = useState(null)
   const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (open) {
-      setEmail(''); setFullName(''); setPassword(generateTempPassword())
-      setRole('member'); setErrors({}); setCopied(false)
-    }
-  }, [open])
-
-  function regenerate() { setPassword(generateTempPassword()); setCopied(false) }
-  async function copyPassword() {
-    await navigator.clipboard.writeText(password)
-    setCopied(true); setTimeout(() => setCopied(false), 1500)
-  }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!email) errs.email = 'Email is required'
-    else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) errs.email = 'Invalid email'
-    if (!fullName) errs.fullName = 'Full name is required'
-    if (!password) errs.password = 'Password is required'
-    else if (password.length < 8) errs.password = 'At least 8 characters'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-
-    setSubmitting(true)
-    try {
-      // create-team-member only knows member/super_admin; stock-only users are created as
-      // members (nobody else knows the password yet) and switched straight away.
-      const user = await createTeamMember({ email, full_name: fullName, password, role: role === 'inventory' ? 'member' : role })
-      if (role === 'inventory') await setProfileRole(user.id, 'inventory')
-      toast.success(`${fullName} added. Share the temp password with them.`)
-      onCreated?.(user)
+  const save = () => f.submit(
+    v => ({
+      full_name: !v.full_name.trim() && 'Type the name.', email: !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email.trim()) && 'Type a complete email address.',
+      password: v.password.length < 8 && 'Use at least 8 characters.'
+    }),
+    async v => {
+      const member = { email: v.email.trim(), full_name: v.full_name.trim(), password: v.password }
+      // The function on the server may still be the version that knows only two roles. Nobody has the password yet,
+      // so an inventory account can be made as a member and switched before it is ever used.
+      const user = await createTeamMember({ ...member, role: v.role === 'inventory' ? 'member' : v.role })
+      if (v.role === 'inventory') await updateProfile(user.id, { role: 'inventory' })
+      onCreated?.()
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Failed to add team member')
-    } finally {
-      setSubmitting(false)
-    }
-  }
+      setCopied(false)
+      setMade(member)
+    }, 'The account was not made.')
 
+  const text = made && `WEDDZ PM: ${location.origin}\nEmail: ${made.email}\nPassword: ${made.password}`
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Add Team Member"
-      description="Create a new login. They can change their password from the account menu after first sign-in."
-      width="md"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>Add member</Button>
-        </>
-      }
-    >
-      <form onSubmit={onSubmit} className="space-y-4">
-        <Input
-          label="Full name"
-          leftIcon={<User className="w-4 h-4" />}
-          value={fullName}
-          onChange={e => setFullName(e.target.value)}
-          error={errors.fullName}
-          placeholder="Wachindra Kasun"
-          autoFocus
-        />
-        <Input
-          label="Email"
-          type="email"
-          leftIcon={<Mail className="w-4 h-4" />}
-          value={email}
-          onChange={e => setEmail(e.target.value)}
-          error={errors.email}
-          placeholder="member@company.com"
-        />
-        <div>
-          <Input
-            label="Temporary password"
-            leftIcon={<Lock className="w-4 h-4" />}
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            error={errors.password}
-            hint="Auto-generated. Share securely; they should change it after signing in."
-          />
-          <div className="flex items-center gap-2 mt-2">
-            <Button type="button" size="sm" variant="subtle" leftIcon={<Wand2 className="w-3.5 h-3.5" />} onClick={regenerate}>
-              Regenerate
-            </Button>
-            <Button type="button" size="sm" variant="subtle" leftIcon={copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} onClick={copyPassword}>
-              {copied ? 'Copied' : 'Copy'}
-            </Button>
-          </div>
+    <>
+      <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title="Add a team member" submitLabel="Make the account" width="lg">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Full name" {...f.field('full_name')} />
+          <Input label="Email" type="email" spellCheck={false} autoCapitalize="none" {...f.field('email')} />
         </div>
-        <Select
-          label="Role"
-          leftIcon={<Shield className="w-4 h-4" />}
-          value={role}
-          onChange={e => setRole(e.target.value)}
-          options={[
-            { value: 'member', label: 'Member — full operational access' },
-            { value: 'inventory', label: 'Inventory — stock, products & delivery notes only' },
-            { value: 'super_admin', label: 'Super Admin — full + HR + user management' }
-          ]}
-        />
-      </form>
-    </Modal>
+        <RoleChoice {...f.field('role')} />
+        <Input label="First password" spellCheck={false} autoCapitalize="none" autoComplete="off" hint="They can change it under My account." {...f.field('password')} />
+      </FormModal>
+      <Modal
+        open={!!made} onClose={() => setMade(null)} closeOnBackdrop={false} width="sm" title={`${made?.full_name} can sign in`} description="Send them this. The password is shown only now."
+        footer={<>
+          <Button variant="subtle" leftIcon={copied ? <Check className="h-4 w-4 text-good" /> : <Copy className="h-4 w-4" />} onClick={async () => { await navigator.clipboard.writeText(text); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Button>
+          <Button onClick={() => setMade(null)}>Done</Button>
+        </>}
+      >
+        <pre className="select-text whitespace-pre-wrap break-words rounded bg-side px-4 py-3 font-sans text-base">{text}</pre>
+      </Modal>
+    </>
   )
 }

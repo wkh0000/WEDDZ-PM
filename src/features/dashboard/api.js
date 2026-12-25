@@ -1,55 +1,20 @@
 import { supabase } from '@/lib/supabase'
+import { fetchAll } from '@/lib/fetchAll'
+import { addDays, monthEnd, monthStart, thisMonth, today } from '@/lib/dates'
 
-export async function dashboardSummary() {
-  const now = new Date()
-  const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
+const rows = ({ data, error }) => { if (error) throw error; return data }
+const counted = ({ count, error }) => { if (error) throw error; return count ?? 0 }
+const sum = (list, key) => list.reduce((s, r) => s + Number(r[key] ?? 0), 0)
 
-  const [
-    { count: customersCount },
-    { count: activeProjectsCount },
-    { data: unpaidRows },
-    { data: monthlyExpenseRows },
-  ] = await Promise.all([
-    supabase.from('customers').select('id', { count: 'exact', head: true }),
-    supabase.from('projects').select('id', { count: 'exact', head: true }).eq('status', 'active'),
-    supabase.from('invoices').select('total,status').in('status', ['sent', 'overdue']),
-    supabase.from('expenses').select('amount').gte('expense_date', monthStart)
+export async function loadDashboard() {
+  const { year, month } = thisMonth(), now = today()
+  const [customers, activeProjects, unpaid, spent, projects, due] = await Promise.all([
+    supabase.from('customers').select('id', { count: 'exact', head: true }).then(counted),
+    supabase.from('projects').select('id', { count: 'exact', head: true }).eq('status', 'active').then(counted),
+    fetchAll(() => supabase.from('invoices').select('id,total').in('status', ['sent', 'overdue']).order('id')),
+    fetchAll(() => supabase.from('expenses').select('id,amount').gte('expense_date', monthStart(year, month)).lte('expense_date', monthEnd(year, month)).order('id')),
+    supabase.from('projects').select('id,slug,name,status,budget,customer:customers(name,company)').order('updated_at', { ascending: false }).limit(6).then(rows),
+    supabase.from('invoices').select('id,invoice_no,status,total,due_date,customer:customers(name,company)').in('status', ['sent', 'overdue', 'draft']).gte('due_date', now).lte('due_date', addDays(now, 14)).order('due_date').then(rows)
   ])
-
-  const unpaidTotal = (unpaidRows ?? []).reduce((s, r) => s + Number(r.total ?? 0), 0)
-  const unpaidCount = (unpaidRows ?? []).length
-  const monthlyExpenses = (monthlyExpenseRows ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0)
-
-  return {
-    customers: customersCount ?? 0,
-    activeProjects: activeProjectsCount ?? 0,
-    unpaidTotal,
-    unpaidCount,
-    monthlyExpenses
-  }
-}
-
-export async function recentProjects(limit = 5) {
-  const { data, error } = await supabase
-    .from('projects')
-    .select('id,slug,name,status,budget,start_date,end_date,updated_at,customer:customers(id,slug,name,company)')
-    .order('updated_at', { ascending: false })
-    .limit(limit)
-  if (error) throw error
-  return data
-}
-
-export async function upcomingInvoices(days = 14) {
-  const today = new Date().toISOString().slice(0, 10)
-  const future = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('id,invoice_no,status,total,due_date,customer:customers(id,slug,name,company)')
-    .in('status', ['sent', 'overdue', 'draft'])
-    .not('due_date', 'is', null)
-    .gte('due_date', today)
-    .lte('due_date', future)
-    .order('due_date', { ascending: true })
-  if (error) throw error
-  return data
+  return { customers, activeProjects, unpaidTotal: sum(unpaid, 'total'), unpaidCount: unpaid.length, spent: sum(spent, 'amount'), projects, due }
 }

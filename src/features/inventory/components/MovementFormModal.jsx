@@ -1,153 +1,71 @@
-import { useEffect, useMemo, useState } from 'react'
-import Modal from '@/components/ui/Modal'
-import Button from '@/components/ui/Button'
+import Check from '@/components/ui/Check'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
 import Select from '@/components/ui/Select'
+import { orNull, useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
+import { count } from '@/lib/format'
+import { today } from '@/lib/dates'
 import { postMovements } from '../api'
-import { MOVEMENT_TYPES, onHand, validateMoves } from '../lib/stock'
+import { MOVEMENT_TYPES, onHand } from '../lib/stock'
 import { useInventory } from '../pages/InventoryLayout'
 
-const today = () => new Date().toISOString().slice(0, 10)
+const TITLES = { PURCHASE: 'Receive stock', ADJUSTMENT: 'Correct the stock', DAMAGED: 'Damaged or lost' }
 
-export default function MovementFormModal({ open, onClose, initialType = 'PURCHASE', initialProductId = '', onSaved }) {
+/** start: { type, product } opens it, null closes it. */
+export default function MovementFormModal({ start, onClose, onSaved }) {
   const toast = useToast()
   const { products, locations, stock, can, reload } = useInventory()
-  const [type, setType] = useState(initialType)
-  const [productId, setProductId] = useState(initialProductId)
-  const [qty, setQty] = useState('1')
-  const [fromId, setFromId] = useState('')
-  const [toId, setToId] = useState('')
-  const [direction, setDirection] = useState('add')
-  const [date, setDate] = useState(today())
-  const [reason, setReason] = useState('')
-  const [reference, setReference] = useState('')
-  const [unitCost, setUnitCost] = useState('')
-  const [busy, setBusy] = useState(false)
+  const live = locations.filter(l => l.active), of = kinds => live.filter(l => kinds.includes(l.kind))
+  const first = kinds => of(kinds)[0]?.id ?? ''
+  /** Where it usually comes from and goes to. */
+  const places = type => {
+    const t = MOVEMENT_TYPES[type]
+    return type === 'ADJUSTMENT' ? { from: '', to: first(['office']) } : { from: t.from.length ? first(t.from) : '', to: t.to.length ? first(t.to) : '' }
+  }
+  const f = useForm(!!start, () => ({ type: start?.type ?? 'PURCHASE', product: start?.product ?? '', qty: '', add: true, day: today(), reason: '', reference: '', cost: '', ...places(start?.type ?? 'PURCHASE') }))
+  const v = f.form, t = MOVEMENT_TYPES[v.type], fix = v.type === 'ADJUSTMENT'
+  const from = fix ? (v.add ? null : v.to) : v.from || null, to = fix ? (v.add ? v.to : null) : v.to || null
+  const have = from && v.product ? onHand(stock, v.product, from) : null
+  const name = id => live.find(l => l.id === id)?.name
+  const kinds = Object.entries(MOVEMENT_TYPES).filter(([k, x]) => k !== 'DELIVERED_TO_SITE' && (!x.admin || can.admin) && (!x.manage || can.manage))
 
-  useEffect(() => {
-    if (open) {
-      setType(initialType); setProductId(initialProductId); setQty('1'); setReason(''); setReference(''); setUnitCost('')
-      setDate(today()); setDirection('add')
-    }
-  }, [open, initialType, initialProductId])
-
-  const allowedTypes = Object.entries(MOVEMENT_TYPES).filter(([k, t]) =>
-    k !== 'DELIVERED_TO_SITE' && (!t.admin || can.admin) && (!t.manage || can.manage))
-
-  const office = locations.find(l => l.kind === 'office' && l.active)
-  const vehicles = locations.filter(l => l.kind === 'vehicle' && l.active)
-  const stores = locations.filter(l => (l.kind === 'office' || l.kind === 'vehicle') && l.active)
-
-  // sensible defaults for from/to per type
-  useEffect(() => {
-    if (!open) return
-    if (type === 'PURCHASE' || type === 'OPENING') { setFromId(''); setToId(office?.id ?? '') }
-    if (type === 'TRANSFER_TO_VEHICLE') { setFromId(office?.id ?? ''); setToId(vehicles[0]?.id ?? '') }
-    if (type === 'RETURN_TO_OFFICE') { setFromId(vehicles[0]?.id ?? ''); setToId(office?.id ?? '') }
-    if (type === 'DAMAGED') { setFromId(office?.id ?? ''); setToId('') }
-    if (type === 'ADJUSTMENT') { setFromId(''); setToId(office?.id ?? '') }
-  }, [type, open]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const stockProducts = products.filter(p => p.is_stock && p.active)
-  const move = useMemo(() => {
-    const n = parseInt(qty, 10)
-    if (type === 'ADJUSTMENT') {
-      const loc = toId || fromId
-      return direction === 'add'
-        ? { from_location_id: null, to_location_id: loc }
-        : { from_location_id: loc, to_location_id: null, n }
-    }
-    return { from_location_id: fromId || null, to_location_id: toId || null, n }
-  }, [type, fromId, toId, direction, qty])
-
-  const n = parseInt(qty, 10)
-  const problems = productId && n > 0
-    ? validateMoves(stock, [{ product_id: productId, qty: n, from_location_id: move.from_location_id, to_location_id: move.to_location_id }], { products, locations })
-    : []
-  const needsReason = MOVEMENT_TYPES[type]?.reason
-  const ready = productId && n > 0 && !problems.length && (!needsReason || reason.trim()) &&
-    (move.from_location_id || move.to_location_id)
-
-  async function submit(e) {
-    e.preventDefault()
-    if (!ready) return
-    setBusy(true)
-    try {
+  const save = () => f.submit(
+    v => ({
+      product: !v.product && 'Which product?', qty: !(Number(v.qty) > 0) ? 'How many?' : have !== null && Number(v.qty) > have && `${name(from)} has only ${have}.`,
+      day: !v.day && 'Which day?', reason: t.reason && !v.reason.trim() && 'Write why, so that it can be understood later.', to: !from && !to && 'Choose a place.'
+    }),
+    async v => {
       await postMovements([{
-        moved_on: date, product_id: productId, qty: n, type,
-        from_location_id: move.from_location_id, to_location_id: move.to_location_id,
-        reason: needsReason ? reason.trim() : null,
-        note: !needsReason && reason.trim() ? reason.trim() : null,
-        reference: reference.trim() || null,
-        unit_cost: type === 'PURCHASE' && unitCost !== '' ? Number(unitCost) : null
+        moved_on: v.day, product_id: v.product, qty: Number(v.qty), type: v.type, from_location_id: from, to_location_id: to, reason: t.reason ? v.reason.trim() : null,
+        note: t.reason ? null : orNull(v.reason), reference: orNull(v.reference), unit_cost: v.type === 'PURCHASE' && v.cost !== '' ? Number(v.cost) : null
       }])
-      toast.success(`${MOVEMENT_TYPES[type].label} recorded`)
+      const p = products.find(p => p.id === v.product)
+      toast.success(`${v.qty} × ${p.dn_name || p.name}: ${t.label.toLowerCase()}.`)
       await reload()
       onSaved?.()
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Could not record the movement')
-    } finally {
-      setBusy(false)
-    }
-  }
+    }, 'It was not recorded.')
 
-  const locOptions = list => [{ value: '', label: 'Choose…' }, ...list.map(l => ({ value: l.id, label: l.name }))]
-  const product = products.find(p => p.id === productId)
-
+  const pick = (label, key, kinds) => <Select label={label} options={of(kinds).map(l => ({ value: l.id, label: l.name }))} {...f.field(key)} />
   return (
-    <Modal open={open} onClose={onClose} title="Record stock movement" width="md"
-      footer={<>
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={submit} loading={busy} disabled={!ready}>Record</Button>
-      </>}>
-      <form onSubmit={submit} className="space-y-4">
-        <Select label="Type" value={type} onChange={e => setType(e.target.value)}
-          options={allowedTypes.map(([k, t]) => ({ value: k, label: t.label }))} />
-        <Select label="Product" value={productId} onChange={e => setProductId(e.target.value)}
-          options={[{ value: '', label: 'Choose a product…' }, ...stockProducts.map(p => ({ value: p.id, label: p.name }))]} />
-        <div className="grid grid-cols-2 gap-3">
-          <Input label="Quantity" type="number" min="1" step="1" value={qty} onChange={e => setQty(e.target.value)} />
-          <Input label="Date" type="date" value={date} onChange={e => setDate(e.target.value)} />
+    <FormModal open={!!start} onClose={onClose} form={f} onSubmit={save} title={TITLES[start?.type] ?? 'Record a movement'} submitLabel={v.type === 'PURCHASE' ? 'Receive' : 'Record'}>
+      <Select label="What happened" options={kinds.map(([value, x]) => ({ value, label: x.label }))} {...f.field('type')} onChange={e => f.set({ type: e.target.value, ...places(e.target.value) })} />
+      <Select label="Product" placeholder="Choose a product" options={products.filter(p => p.is_stock && p.active).map(p => ({ value: p.id, label: p.name }))} {...f.field('product')} />
+      {fix && (
+        <div role="radiogroup" aria-label="Direction" className="flex gap-6">
+          <Check type="radio" name="direction" label="There are more" checked={v.add} onChange={() => f.set({ add: true })} />
+          <Check type="radio" name="direction" label="There are fewer" checked={!v.add} onChange={() => f.set({ add: false })} />
         </div>
-
-        {type === 'ADJUSTMENT' ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Select label="Location" value={toId || fromId} onChange={e => { setToId(e.target.value); setFromId(e.target.value) }} options={locOptions(stores)} />
-            <Select label="Direction" value={direction} onChange={e => setDirection(e.target.value)}
-              options={[{ value: 'add', label: 'Add to stock' }, { value: 'remove', label: 'Remove from stock' }]} />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3">
-            {MOVEMENT_TYPES[type].from?.length > 0 && (
-              <Select label="From" value={fromId} onChange={e => setFromId(e.target.value)}
-                options={locOptions(locations.filter(l => l.active && MOVEMENT_TYPES[type].from.includes(l.kind)))} />
-            )}
-            {MOVEMENT_TYPES[type].to?.length > 0 && (
-              <Select label="To" value={toId} onChange={e => setToId(e.target.value)}
-                options={locOptions(locations.filter(l => l.active && MOVEMENT_TYPES[type].to.includes(l.kind)))} />
-            )}
-          </div>
-        )}
-
-        {product && move.from_location_id && (
-          <p className="text-xs text-zinc-500">
-            Available at {locations.find(l => l.id === move.from_location_id)?.name}: <span className="text-zinc-200 font-medium">{onHand(stock, productId, move.from_location_id)}</span>
-          </p>
-        )}
-
-        {type === 'PURCHASE' && (
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Unit cost (optional)" type="number" min="0" step="0.01" value={unitCost} onChange={e => setUnitCost(e.target.value)} />
-            <Input label="Supplier / bill ref (optional)" value={reference} onChange={e => setReference(e.target.value)} />
-          </div>
-        )}
-        <Input label={needsReason ? 'Reason (required)' : 'Note (optional)'} value={reason} onChange={e => setReason(e.target.value)}
-          placeholder={needsReason ? 'e.g. Count correction, cracked screen' : ''} />
-
-        {problems.map(p => <p key={p} className="text-sm text-rose-300">{p}</p>)}
-      </form>
-    </Modal>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {fix ? pick('Where', 'to', ['office', 'vehicle']) : <>{t.from.length > 0 && pick('From', 'from', t.from)}{t.to.length > 0 && pick('To', 'to', t.to)}</>}
+        <Input label={fix ? (v.add ? 'How many more' : 'How many fewer') : 'How many'} type="number" min={0} step={1} align="left" hint={have === null ? undefined : `${name(from)} has ${count(have, 'piece')}.`} {...f.field('qty')} />
+        <Input label="Day" type="date" required max={today()} {...f.field('day')} />
+        {v.type === 'PURCHASE' && <><Input label="Cost of one" optional type="number" min={0} step="0.01" prefix="LKR" {...f.field('cost')} /><Input label="Supplier or bill number" optional {...f.field('reference')} /></>}
+      </div>
+      <Input label={t.reason ? 'Why' : 'Note'} optional={!t.reason} placeholder={fix ? 'Counted on Friday' : v.type === 'DAMAGED' ? 'Fell from the shelf' : undefined} {...f.field('reason')} />
+      {v.type === 'PURCHASE' && <p className="text-sm text-soft">This changes only the stock. Add what you paid under Expenses.</p>}
+    </FormModal>
   )
 }

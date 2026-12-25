@@ -47,6 +47,13 @@ export function saveBytes(bytes, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
+/** The server sends it as a download, so no new tab is needed, which phones would block. */
+function saveUrl(url) {
+  const a = document.createElement('a')
+  a.href = url; a.rel = 'noopener'
+  document.body.appendChild(a); a.click(); a.remove()
+}
+
 /**
  * Render the document from current data and store it as a new version —
  * unless it's byte-identical to the latest stored version.
@@ -68,11 +75,11 @@ export async function regenerateDocument(doc, ctx) {
 /** Store an uploaded PDF (the issued original, or a signed/scanned copy) as the latest version. */
 export async function attachOriginal(doc, file) {
   const bytes = new Uint8Array(await file.arrayBuffer())
-  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') throw new Error('That file is not a PDF')
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') throw new Error('This file is not a PDF.')
   const sha = await sha256Hex(bytes)
   const fresh = await api.getDocument(doc.id)
   if (fresh.pdf_path && (await api.listDocumentVersions(fresh.id)).some(v => v.sha256 === sha)) {
-    throw new Error('This exact PDF is already stored')
+    throw new Error('Exactly this PDF is already here.')
   }
   return api.uploadPdfVersion(fresh, bytes, sha, 'original')
 }
@@ -80,8 +87,7 @@ export async function attachOriginal(doc, file) {
 /** Download the latest stored PDF, generating + storing one first if none exists. */
 export async function downloadDocument(doc, ctx) {
   if (doc.pdf_path) {
-    const url = await api.signedPdfUrl(doc.pdf_path, `${doc.doc_no}.pdf`)
-    window.open(url, '_blank', 'noopener')
+    saveUrl(await api.signedPdfUrl(doc.pdf_path, `${doc.doc_no}.pdf`))
     return doc
   }
   const { doc: updated, bytes } = await regenerateDocument(doc, ctx)
@@ -90,6 +96,5 @@ export async function downloadDocument(doc, ctx) {
 }
 
 export async function downloadVersion(version, docNo) {
-  const url = await api.signedPdfUrl(version.pdf_path, `${docNo}-v${version.version}.pdf`)
-  window.open(url, '_blank', 'noopener')
+  saveUrl(await api.signedPdfUrl(version.pdf_path, `${docNo}-v${version.version}.pdf`))
 }

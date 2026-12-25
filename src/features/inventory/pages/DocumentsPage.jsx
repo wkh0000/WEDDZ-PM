@@ -1,218 +1,116 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Plus, Search, FileText, MoreHorizontal, FileDown, RefreshCw, History, Banknote, CheckCircle2, XCircle, Truck, Upload } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { FileDown, Plus, Truck } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
+import DownloadPdfButton from '@/components/ui/DownloadPdfButton'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import { SearchInput } from '@/components/ui/Input'
+import Money from '@/components/ui/Money'
 import Select from '@/components/ui/Select'
-import Badge from '@/components/ui/Badge'
-import Modal from '@/components/ui/Modal'
-import Spinner from '@/components/ui/Spinner'
-import EmptyState from '@/components/ui/EmptyState'
-import DropdownMenu from '@/components/ui/DropdownMenu'
-import { Table, THead, TR, TH, TD } from '@/components/ui/Table'
-import { useDisclosure } from '@/hooks/useDisclosure'
+import Stats from '@/components/ui/Stats'
+import { Segmented } from '@/components/ui/Tabs'
+import { ShowMore, Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
 import { useToast } from '@/context/ToastContext'
-import { formatDate } from '@/lib/format'
-import { listDocuments, listPayments, listDocumentVersions, setChequeStatus } from '../api'
-import { formatAmount } from '../lib/money'
+import { useLoad } from '@/hooks/useLoad'
+import { useMore } from '@/hooks/useMore'
+import { useTitle, useUrlState } from '@/hooks/usePage'
+import { count, formatDate, formatLKR, formatNumber, list } from '@/lib/format'
+import { say } from '@/lib/errors'
+import { listDocuments, listPayments } from '../api'
 import { invoiceBalance } from '../lib/stock'
-import { downloadDocument, regenerateDocument, downloadVersion, attachOriginal } from '../docs'
-import { useInventory } from './InventoryLayout'
+import { downloadDocument } from '../docs'
 import DeliverModal from '../components/DeliverModal'
+import DocumentDrawer from '../components/DocumentDrawer'
+import { DocumentStatus, documentState, KINDS } from '../components/DocumentStatus'
 import RecordPaymentModal from '../components/RecordPaymentModal'
-
-const TYPE = { DELIVERY_NOTE: ['Delivery note', 'sky'], INVOICE: ['Invoice', 'indigo'], RECEIPT: ['Receipt', 'emerald'], QUOTATION: ['Quotation', 'zinc'] }
-const STATUS = { issued: 'default', open: 'amber', paid: 'emerald', replaced: 'zinc', cancelled: 'rose' }
+import { useInventory } from './InventoryLayout'
 
 export default function DocumentsPage() {
-  const toast = useToast()
-  const navigate = useNavigate()
-  const { clients, locations, can, reload } = useInventory()
-  const [docs, setDocs] = useState([])
-  const [payments, setPayments] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [clientId, setClientId] = useState('')
-  const [siteId, setSiteId] = useState('')
-  const [type, setType] = useState('')
-  const [status, setStatus] = useState('')
+  const toast = useToast(), navigate = useNavigate()
+  const { clients, locations, can } = useInventory()
+  const { data, error, loading, reload } = useLoad('inv-documents', async () => { const [docs, payments] = await Promise.all([listDocuments(), can.finance ? listPayments() : []]); return { docs, payments } })
+  const [q, setQ] = useUrlState('q')
+  const [kind, setKind] = useUrlState('kind', 'all')
+  const [client, setClient] = useUrlState('client')
+  const [site, setSite] = useUrlState('place')
+  const [params, setParams] = useSearchParams()
   const [paying, setPaying] = useState(null)
-  const [versionsOf, setVersionsOf] = useState(null)
-  const deliverDisc = useDisclosure()
+  const [delivering, setDelivering] = useState(false)
+  const opened = useRef(false)
+  useTitle(can.finance ? 'Inventory documents' : 'Delivery notes')
 
-  useEffect(() => { document.title = 'Documents · WEDDZ PM'; load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const docs = data?.docs ?? [], payments = data?.payments ?? [], invoices = useMemo(() => docs.filter(d => d.type === 'INVOICE'), [docs])
+  const place = id => locations.find(l => l.id === id)?.name, paymentOf = d => payments.find(p => p.receipt_id === d.id)
+  const found = useMemo(() => {
+    const words = q.trim().toLowerCase()
+    return docs.filter(d => (!client || d.client_id === client) && (!site || d.site_ids.includes(site)) && (!words || [d.doc_no, d.title, ...d.site_ids.map(place)].some(v => v?.toLowerCase().includes(words))))
+  }, [docs, q, client, site, locations]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = kind === 'all' ? found : found.filter(d => d.type === kind)
+  const { shown, left, more } = useMore(rows, q + kind + client + site)
+  const open = invoices.filter(d => d.status === 'open'), balance = d => invoiceBalance(d, invoices, payments), sum = (l, f) => l.reduce((s, x) => s + Number(f(x)), 0)
+  const good = payments.filter(p => p.cheque_status !== 'bounced'), pending = payments.filter(p => p.cheque_status === 'pending'), late = open.filter(d => documentState(d) === 'late')
+  const kinds = Object.entries(KINDS).filter(([k]) => docs.some(d => d.type === k))
 
-  async function load() {
-    setLoading(true)
-    try {
-      const [d, p] = await Promise.all([listDocuments(), can.finance ? listPayments() : Promise.resolve([])])
-      setDocs(d); setPayments(p)
-    } catch (err) { toast.error(err.message || 'Failed to load documents') } finally { setLoading(false) }
-  }
-
-  const invoices = docs.filter(d => d.type === 'INVOICE')
-  const ctx = { clients, locations }
-  const siteName = id => locations.find(l => l.id === id)?.name
-
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return docs.filter(d =>
-      (!clientId || d.client_id === clientId) && (!type || d.type === type) && (!status || d.status === status) &&
-      (!siteId || d.site_ids.includes(siteId)) &&
-      (!q || d.doc_no.toLowerCase().includes(q) || d.title?.toLowerCase().includes(q) || d.site_ids.some(id => siteName(id)?.toLowerCase().includes(q))))
-  }, [docs, search, clientId, siteId, type, status]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function run(fn, ok) {
-    try { await fn(); if (ok) toast.success(ok) } catch (err) { toast.error(err.message || 'Something went wrong') }
-  }
-
-  function actions(d) {
-    const pay = payments.find(p => p.receipt_id === d.id)
-    const items = [
-      { label: 'Download PDF', icon: FileDown, onClick: () => run(async () => { await downloadDocument(d, ctx); await load() }) },
-      { label: 'Regenerate PDF', icon: RefreshCw, onClick: () => run(async () => {
-        const { changed } = await regenerateDocument(d, ctx)
-        toast.info(changed ? 'New PDF version saved' : 'No changes — the stored PDF is identical')
-        await load()
-      }) },
-      { label: 'Versions…', icon: History, onClick: () => setVersionsOf(d) }
-    ]
-    if (can.finance && d.type === 'INVOICE' && d.status === 'open') {
-      items.push({ separator: true }, { label: 'Record payment', icon: Banknote, onClick: () => setPaying(d) })
-    }
-    if (can.finance && pay?.method === 'cheque' && pay.cheque_status === 'pending') {
-      items.push({ separator: true },
-        { label: 'Cheque cleared', icon: CheckCircle2, onClick: () => run(async () => { await setChequeStatus(pay.id, 'cleared'); await load() }, 'Cheque marked cleared') },
-        { label: 'Cheque bounced', icon: XCircle, danger: true, onClick: () => run(async () => { await setChequeStatus(pay.id, 'bounced'); await load() }, 'Cheque marked bounced — the invoice is open again') })
-    }
-    return items
-  }
-
-  const sites = locations.filter(l => l.kind === 'site' && (!clientId || l.client_id === clientId))
+  const show = id => { const again = params.has('doc'); if (!again) opened.current = true; setParams(p => { const n = new URLSearchParams(p); n.set('doc', id); return n }, { replace: again, preventScrollReset: true }) }
+  const hide = () => { if (opened.current) { opened.current = false; navigate(-1) } else setParams(p => { const n = new URLSearchParams(p); n.delete('doc'); return n }, { replace: true }) }
+  const pdf = d => downloadDocument(d, { clients, locations }).then(reload, err => toast.error(say(err, 'The PDF did not open.')))
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         title={can.finance ? 'Documents' : 'Delivery notes'}
-        description={can.finance ? 'Delivery notes, invoices and receipts with every stored PDF version.' : 'Delivery notes for the branch managers to sign.'}
         actions={<>
-          <Button variant="subtle" leftIcon={<Truck className="w-4 h-4" />} onClick={deliverDisc.onOpen}>New delivery note</Button>
-          {can.finance && <Button leftIcon={<Plus className="w-4 h-4" />} onClick={() => navigate('/inventory/invoices/new')}>New invoice</Button>}
+          {can.finance && <DownloadPdfButton disabled={!rows.length} data={() => ({
+            title: 'Inventory documents', subtitle: list([kind === 'all' ? null : KINDS[kind], clients.find(c => c.id === client)?.company, place(site), count(rows.length, 'document')]),
+            columns: [{ header: 'Number', dataKey: 'n' }, { header: 'Kind', dataKey: 'k' }, { header: 'Date', dataKey: 'd' }, { header: 'Place', dataKey: 'p' }, { header: 'Amount (LKR)', dataKey: 'a', align: 'right' }, { header: 'Still open (LKR)', dataKey: 'o', align: 'right' }],
+            rows: rows.map(d => ({ n: d.doc_no, k: KINDS[d.type], d: formatDate(d.doc_date), p: list(d.site_ids.map(place)) || d.title, a: d.type === 'DELIVERY_NOTE' ? '' : formatNumber(d.total), o: d.type === 'INVOICE' && d.status === 'open' ? formatNumber(balance(d)) : '' })),
+            summary: [{ label: 'Still to be paid', value: formatLKR(sum(rows.filter(d => d.type === 'INVOICE' && d.status === 'open'), balance)) }]
+          })} />}
+          <Button variant={can.finance ? 'subtle' : 'primary'} leftIcon={<Truck className="h-4 w-4" />} onClick={() => setDelivering(true)}>Deliver</Button>
+          {can.finance && <Button to="/inventory/invoices/new" leftIcon={<Plus className="h-4 w-4" />}>New invoice</Button>}
         </>}
       />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <Input leftIcon={<Search className="w-4 h-4" />} placeholder="Number, title, outlet…" value={search} onChange={e => setSearch(e.target.value)} />
-        <Select value={clientId} onChange={e => { setClientId(e.target.value); setSiteId('') }} options={[{ value: '', label: 'All clients' }, ...clients.map(c => ({ value: c.id, label: c.company || c.contact_name }))]} />
-        <Select value={siteId} onChange={e => setSiteId(e.target.value)} options={[{ value: '', label: 'All outlets' }, ...sites.map(s => ({ value: s.id, label: s.name }))]} />
-        {can.finance && <Select value={type} onChange={e => setType(e.target.value)} options={[{ value: '', label: 'All types' }, ...Object.entries(TYPE).map(([k, [l]]) => ({ value: k, label: l }))]} />}
-        <Select value={status} onChange={e => setStatus(e.target.value)} options={[{ value: '', label: 'Any status' }, ...Object.keys(STATUS).map(s => ({ value: s, label: s }))]} />
-      </div>
-
-      {loading ? (
-        <div className="glass rounded-2xl p-12 flex justify-center"><Spinner size="lg" /></div>
-      ) : rows.length === 0 ? (
-        <EmptyState icon={FileText} title="No documents" description="Nothing matches these filters." />
-      ) : (
-        <Table>
-          <THead>
-            <TR>
-              <TH>Number</TH><TH>Type</TH><TH>Date</TH><TH>Outlets / title</TH>
-              {can.finance && <TH align="right">Amount (Rs.)</TH>}
-              <TH>Status</TH><TH align="right">Actions</TH>
-            </TR>
-          </THead>
-          <tbody>
-            {rows.map(d => {
-              const bal = d.type === 'INVOICE' && d.status === 'open' ? invoiceBalance(d, invoices, payments) : null
-              const pay = payments.find(p => p.receipt_id === d.id)
-              return (
-                <TR key={d.id}>
-                  <TD className="font-medium text-zinc-100 whitespace-nowrap">{d.doc_no}</TD>
-                  <TD><Badge tone={TYPE[d.type][1]} size="sm" className="whitespace-nowrap">{TYPE[d.type][0]}</Badge></TD>
-                  <TD className="text-zinc-400 whitespace-nowrap">{formatDate(d.doc_date)}</TD>
-                  <TD className="text-sm max-w-sm">
-                    <div className="text-zinc-300 truncate">{d.site_ids.map(siteName).filter(Boolean).join(', ') || d.title}</div>
-                    {d.site_ids.length > 0 && d.title && <div className="text-xs text-zinc-500 truncate">{d.title}</div>}
-                  </TD>
-                  {can.finance && (
-                    <TD align="right" className="tabular-nums">
-                      {d.type === 'DELIVERY_NOTE' ? <span className="text-zinc-600">—</span> : formatAmount(d.total)}
-                      {bal != null && bal < Number(d.total) && <div className="text-xs text-amber-300">due {formatAmount(bal)}</div>}
-                    </TD>
-                  )}
-                  <TD>
-                    <div className="flex flex-wrap gap-1">
-                      <Badge tone={STATUS[d.status]} size="sm">{d.status}</Badge>
-                      {pay?.cheque_status === 'pending' && <Badge tone="amber" size="sm">cheque pending</Badge>}
-                      {pay?.cheque_status === 'bounced' && <Badge tone="rose" size="sm">bounced</Badge>}
-                    </div>
-                  </TD>
-                  <TD align="right">
-                    <DropdownMenu
-                      trigger={<button className="p-1 rounded-md hover:bg-white/5 text-zinc-400 hover:text-zinc-200"><MoreHorizontal className="w-4 h-4" /></button>}
-                      items={actions(d)}
-                    />
-                  </TD>
-                </TR>
-              )
-            })}
-          </tbody>
-        </Table>
-      )}
-
-      <DeliverModal open={deliverDisc.open} onClose={deliverDisc.onClose} onDelivered={() => { load(); reload() }} />
-      <RecordPaymentModal open={!!paying} onClose={() => setPaying(null)} invoice={paying} invoices={invoices} payments={payments} onSaved={load} />
-      <VersionsModal doc={versionsOf} onClose={() => setVersionsOf(null)} onChanged={load} />
-    </div>
-  )
-}
-
-function VersionsModal({ doc, onClose, onChanged }) {
-  const toast = useToast()
-  const fileRef = useRef(null)
-  const [rows, setRows] = useState(null)
-  const [uploading, setUploading] = useState(false)
-  const loadRows = () => listDocumentVersions(doc.id).then(setRows).catch(err => toast.error(err.message))
-  useEffect(() => {
-    setRows(null)
-    if (doc) loadRows()
-  }, [doc]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function attach(e) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    setUploading(true)
-    try {
-      await attachOriginal(doc, file)
-      toast.success('PDF attached as the latest version')
-      await loadRows(); onChanged?.()
-    } catch (err) { toast.error(err.message || 'Upload failed') } finally { setUploading(false) }
-  }
-
-  return (
-    <Modal open={!!doc} onClose={onClose} title={`PDF versions — ${doc?.doc_no ?? ''}`}>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <p className="text-xs text-zinc-500">Attach the issued original or a signed copy. Download PDF always gives the latest version.</p>
-        <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={attach} />
-        <Button size="sm" variant="subtle" className="shrink-0 whitespace-nowrap" leftIcon={<Upload className="w-4 h-4" />} loading={uploading} onClick={() => fileRef.current?.click()}>Attach PDF</Button>
-      </div>
-      {!rows ? <div className="flex justify-center py-6"><Spinner /></div> : rows.length === 0 ? (
-        <p className="text-sm text-zinc-500">No PDF stored yet. Download or regenerate to create one.</p>
-      ) : (
-        <ul className="divide-y divide-white/5">
-          {rows.map(v => (
-            <li key={v.id} className="py-2 flex items-center gap-3 text-sm">
-              <span className="font-medium text-zinc-100">v{v.version}</span>
-              <Badge size="sm" tone={v.source === 'original' ? 'violet' : 'default'}>{v.source}</Badge>
-              <span className="text-zinc-500 flex-1">{formatDate(v.created_at)}</span>
-              <button className="text-indigo-300 hover:text-indigo-200" onClick={() => downloadVersion(v, doc.doc_no).catch(err => toast.error(err.message))}>Download</button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Modal>
+      {error && !data ? <LoadError error={error} onRetry={reload} what="the documents" /> : loading ? <TableBones cols={5} /> : !docs.length ? (
+        <EmptyState title={can.finance ? 'No documents yet' : 'No delivery notes yet'} description="The first one is made when you deliver something." action={<Button onClick={() => setDelivering(true)}>Deliver</Button>} />
+      ) : <>
+        {can.finance && <Stats className="mb-5" items={[
+          { label: 'Still to be paid', value: <Money value={sum(open, balance)} />, note: late.length ? `${count(open.length, 'invoice')}, ${late.length} overdue` : count(open.length, 'open invoice'), tone: late.length ? 'bad' : undefined },
+          { label: 'Received', value: <Money value={sum(good, p => p.amount)} />, note: count(good.length, 'payment') },
+          pending.length > 0 && { label: 'Cheques not cleared yet', value: <Money value={sum(pending, p => p.amount)} />, note: 'counted as received' }
+        ]} />}
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <SearchInput value={q} onChange={setQ} placeholder="Number, title, place" label="Search documents" />
+          {kinds.length > 1 && <Segmented label="Kind" value={kind} onChange={setKind} items={[{ value: 'all', label: 'All', count: found.length }, ...kinds.map(([value, label]) => ({ value, label: `${label}s`, count: found.filter(d => d.type === value).length }))]} />}
+          {clients.length > 1 && <Select small hideLabel label="Client" value={client} onChange={e => setClient(e.target.value)} placeholder="All clients" wrapClassName="w-full sm:w-48" options={clients.map(c => ({ value: c.id, label: c.company || c.contact_name }))} />}
+          <Select small hideLabel label="Place" value={site} onChange={e => setSite(e.target.value)} placeholder="All places" wrapClassName="w-full sm:w-52" options={locations.filter(l => l.kind === 'site' && (!client || l.client_id === client)).map(l => ({ value: l.id, label: l.name }))} />
+        </div>
+        {!rows.length ? <EmptyState title="No document matches" action={<Button variant="subtle" to="/inventory/documents">Show all</Button>} /> : <>
+          <Table label="Documents">
+            <THead><TH>Number</TH><TH>Date</TH><TH>Place</TH><TH>Status</TH>{can.finance && <TH align="right">Amount (LKR)</TH>}<TH><span className="sr-only">Actions</span></TH></THead>
+            <TBody>
+              {shown.map(d => {
+                const rest = d.type === 'INVOICE' && d.status === 'open' ? balance(d) : null
+                return (
+                  <TR key={d.id} onOpen={() => show(d.id)}>
+                    <TD at="title"><button type="button" className="num select-text whitespace-nowrap rounded font-medium" onClick={() => show(d.id)}>{d.doc_no}</button><div className="text-sm text-soft">{KINDS[d.type]}</div></TD>
+                    <TD className="num">{formatDate(d.doc_date)}</TD>
+                    <TD at="break" className="max-w-[300px]">{list(d.site_ids.map(place)) || d.title}</TD>
+                    <TD><DocumentStatus doc={d} payment={paymentOf(d)} /></TD>
+                    {can.finance && <TD at="value" align="right">{d.type !== 'DELIVERY_NOTE' && <Money value={d.total} />}{rest !== null && rest < Number(d.total) && <div className="text-sm text-soft">open <Money value={rest} /></div>}</TD>}
+                    <TD at="end" align="right"><RowMenu label={`Actions for ${d.doc_no}`} items={[{ label: 'Open', onClick: () => show(d.id) }, { label: 'PDF', icon: FileDown, onClick: () => pdf(d) }, can.finance && d.type === 'INVOICE' && d.status === 'open' && { label: 'Record a payment', onClick: () => setPaying(d) }]} /></TD>
+                  </TR>
+                )
+              })}
+            </TBody>
+          </Table>
+          <ShowMore left={left} more={more} />
+        </>}
+      </>}
+      <DocumentDrawer doc={docs.find(d => d.id === params.get('doc')) ?? null} onClose={hide} invoices={invoices} payments={payments} onPay={setPaying} onChanged={reload} onOpen={show} />
+      <DeliverModal open={delivering} onClose={() => setDelivering(false)} clientId={client || undefined} onDelivered={reload} />
+      <RecordPaymentModal invoice={paying} onClose={() => setPaying(null)} invoices={invoices} payments={payments} onSaved={reload} />
+    </>
   )
 }

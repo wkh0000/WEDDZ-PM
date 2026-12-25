@@ -1,115 +1,46 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
-import Textarea from '@/components/ui/Textarea'
 import Select from '@/components/ui/Select'
-import Button from '@/components/ui/Button'
-import { createProject, updateProject } from '../api'
-import { listCustomers } from '@/features/customers/api'
+import Textarea from '@/components/ui/Textarea'
+import { orNull, useForm } from '@/hooks/useForm'
+import { useLoad } from '@/hooks/useLoad'
 import { useToast } from '@/context/ToastContext'
+import { listCustomers } from '@/features/customers/api'
+import { createProject, updateProject } from '../api'
 import { PROJECT_STATUSES } from './ProjectStatusBadge'
 
-export default function ProjectFormModal({ open, onClose, project, defaultCustomerId, onSaved }) {
+export default function ProjectFormModal({ open, onClose, project, customerId, onSaved }) {
   const toast = useToast()
-  const isEdit = !!project
-  const [form, setForm] = useState(empty())
-  const [customers, setCustomers] = useState([])
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (open) {
-      setForm(project ? { ...empty(), ...project, customer_id: project.customer_id ?? '' } : { ...empty(), customer_id: defaultCustomerId ?? '' })
-      setErrors({})
-      listCustomers().then(setCustomers).catch(() => setCustomers([]))
-    }
-  }, [open, project, defaultCustomerId])
-
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.name?.trim()) errs.name = 'Name is required'
-    if (form.budget !== '' && Number.isNaN(Number(form.budget))) errs.budget = 'Must be a number'
-    if (form.start_date && form.end_date && form.end_date < form.start_date)
-      errs.end_date = 'End date must be after start date'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-
-    setSubmitting(true)
-    try {
-      const payload = {
-        name: form.name.trim(),
-        customer_id: form.customer_id || null,
-        description: form.description?.trim() || null,
-        status: form.status || 'planning',
-        budget: form.budget === '' ? 0 : Number(form.budget),
-        start_date: form.start_date || null,
-        end_date: form.end_date || null
-      }
-      const saved = isEdit
-        ? await updateProject(project.id, payload)
-        : await createProject(payload)
-      toast.success(isEdit ? 'Project updated' : 'Project created — default kanban columns added')
+  const { data: customers = [] } = useLoad('customers', listCustomers)
+  const f = useForm(open, () => ({
+    name: project?.name ?? '', customer_id: project ? project.customer_id ?? '' : customerId ?? '', description: project?.description ?? '',
+    status: project?.status ?? 'planning', budget: Number(project?.budget) ? String(project.budget) : '', start_date: project?.start_date ?? '', end_date: project?.end_date ?? ''
+  }))
+  const save = () => f.submit(
+    v => ({
+      name: !v.name.trim() && 'Give the project a name.',
+      end_date: v.start_date && v.end_date && v.end_date < v.start_date && 'The end is before the start.'
+    }),
+    async v => {
+      const values = { name: v.name.trim(), customer_id: v.customer_id || null, description: orNull(v.description), status: v.status, budget: Number(v.budget || 0), start_date: v.start_date || null, end_date: v.end_date || null }
+      const saved = project ? await updateProject(project.id, values) : await createProject(values)
+      toast.success(project ? 'Project saved.' : `${saved.name} is ready, with an empty board.`)
       onSaved?.(saved)
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
+    }, 'The project was not saved.')
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Project' : 'New Project'}
-      width="lg"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Create project'}</Button>
-        </>
-      }
-    >
-      <form onSubmit={onSubmit} className="space-y-4">
-        <Input label="Name *" value={form.name} onChange={set('name')} error={errors.name} placeholder="Internal CRM revamp" autoFocus />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Select
-            label="Customer"
-            value={form.customer_id ?? ''}
-            onChange={set('customer_id')}
-            placeholder="None (internal)"
-            options={customers.map(c => ({ value: c.id, label: c.company ? `${c.name} — ${c.company}` : c.name }))}
-          />
-          <Select
-            label="Status"
-            value={form.status ?? 'planning'}
-            onChange={set('status')}
-            options={PROJECT_STATUSES}
-          />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Input label="Budget (LKR)" type="number" prefix="LKR" value={form.budget} onChange={set('budget')} error={errors.budget} placeholder="0.00" min={0} step="0.01" />
-          <Input label="Start date" type="date" value={form.start_date ?? ''} onChange={set('start_date')} />
-          <Input label="End date" type="date" value={form.end_date ?? ''} onChange={set('end_date')} error={errors.end_date} />
-        </div>
-        <Textarea label="Description" value={form.description ?? ''} onChange={set('description')} placeholder="What does this project deliver?" rows={4} />
-      </form>
-    </Modal>
+    <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title={project ? 'Edit project' : 'New project'} submitLabel={project ? 'Save' : 'Create project'} width="lg">
+      <Input label="Name" {...f.field('name')} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select label="Customer" placeholder="None, our own project" options={customers.map(c => ({ value: c.id, label: c.company ? `${c.company} (${c.name})` : c.name }))} {...f.field('customer_id')} />
+        <Select label="Status" options={PROJECT_STATUSES} {...f.field('status')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Budget" optional type="number" min={0} step="0.01" prefix="LKR" {...f.field('budget')} />
+        <Input label="Start" optional type="date" {...f.field('start_date')} />
+        <Input label="End" optional type="date" {...f.field('end_date')} />
+      </div>
+      <Textarea label="What is it about?" optional rows={4} {...f.field('description')} />
+    </FormModal>
   )
-}
-
-function empty() {
-  return {
-    name: '',
-    customer_id: '',
-    description: '',
-    status: 'planning',
-    budget: '',
-    start_date: '',
-    end_date: ''
-  }
 }

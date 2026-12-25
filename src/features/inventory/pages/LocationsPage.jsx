@@ -1,197 +1,82 @@
-import { useEffect, useState } from 'react'
-import { Plus, Building2, Truck, Store, UserRound } from 'lucide-react'
+import { useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Pencil, Phone, Plus } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
-import Button from '@/components/ui/Button'
-import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
-import Input from '@/components/ui/Input'
-import Select from '@/components/ui/Select'
-import Textarea from '@/components/ui/Textarea'
-import Modal from '@/components/ui/Modal'
-import { useDisclosure } from '@/hooks/useDisclosure'
-import { useToast } from '@/context/ToastContext'
-import { saveLocation, saveClient, listPmCustomersAndProjects } from '../api'
+import Button from '@/components/ui/Button'
+import { Section } from '@/components/ui/Card'
+import DetailStrip from '@/components/ui/DetailStrip'
+import Drawer from '@/components/ui/Drawer'
+import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
+import { useTitle } from '@/hooks/usePage'
+import { count, list } from '@/lib/format'
+import { onHand } from '../lib/stock'
+import { ClientForm, PlaceForm } from '../components/PlaceForms'
 import { useInventory } from './InventoryLayout'
-import { Check } from '../components/ProductFormModal'
 
-const ICON = { office: Building2, vehicle: Truck, site: Store }
+const KIND = { office: 'Office or store', vehicle: 'Vehicle', site: 'Client’s place' }
+const call = n => <a href={`tel:${n.replace(/\s/g, '')}`} className="num inline-flex items-center gap-1 rounded text-link hover:underline"><Phone className="h-3.5 w-3.5" aria-hidden="true" />{n}</a>
 
 export default function LocationsPage() {
-  const { locations, clients, can, reload } = useInventory()
-  const locDisc = useDisclosure()
-  const clientDisc = useDisclosure()
-  const [editing, setEditing] = useState(null)
-  const [editingClient, setEditingClient] = useState(null)
+  const navigate = useNavigate()
+  const { locations, clients, products, stock, can, reload } = useInventory()
+  const [params, setParams] = useSearchParams()
+  const [place, setPlace] = useState(null)
+  const [client, setClient] = useState(null)
+  useTitle('Places')
+  const things = l => products.filter(p => p.is_stock).map(p => ({ p, n: onHand(stock, p.id, l.id) })).filter(x => x.n > 0)
+  const seen = locations.find(l => l.id === params.get('place')) ?? null, inside = seen ? things(seen) : []
+  const show = id => setParams(id ? { place: id } : {}, { replace: true, preventScrollReset: true })
 
-  useEffect(() => { document.title = 'Locations · WEDDZ PM' }, [])
-
-  const stores = locations.filter(l => l.kind !== 'site')
-  function editLoc(l) { setEditing(l); locDisc.onOpen() }
-  function editClient(c) { setEditingClient(c); clientDisc.onOpen() }
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Locations"
-        description="The office, vehicles and client sites (outlets) that stock moves between."
-        actions={<>
-          {can.finance && <Button variant="subtle" leftIcon={<UserRound className="w-4 h-4" />} onClick={() => editClient(null)}>New client</Button>}
-          <Button leftIcon={<Plus className="w-4 h-4" />} onClick={() => editLoc(null)}>New location</Button>
-        </>}
-      />
-
-      <section className="space-y-3">
-        <h2 className="text-xs uppercase tracking-widest text-zinc-500">Office & vehicles</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {stores.map(l => <LocationCard key={l.id} loc={l} onEdit={() => editLoc(l)} />)}
-        </div>
-      </section>
-
-      {clients.map(c => (
-        <section key={c.id} className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xs uppercase tracking-widest text-zinc-500">
-              {c.company || c.contact_name} <span className="normal-case tracking-normal text-zinc-600">· {c.contact_name} · ref {c.doc_ref}</span>
-            </h2>
-            {can.finance && <Button size="sm" variant="ghost" onClick={() => editClient(c)}>Edit client</Button>}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {locations.filter(l => l.client_id === c.id).map(l => <LocationCard key={l.id} loc={l} onEdit={() => editLoc(l)} />)}
-          </div>
-        </section>
-      ))}
-
-      <LocationFormModal open={locDisc.open} onClose={locDisc.onClose} location={editing} clients={clients} onSaved={reload} />
-      {can.finance && <ClientFormModal open={clientDisc.open} onClose={clientDisc.onClose} client={editingClient} onSaved={reload} />}
-    </div>
+  const table = (rows, label) => (
+    <Table label={label}>
+      <THead><TH>Place</TH><TH>Address</TH><TH>Manager</TH><TH align="right">Pieces there</TH></THead>
+      <TBody>
+        {rows.map(l => {
+          const n = things(l).reduce((s, x) => s + x.n, 0)
+          return (
+            <TR key={l.id} onOpen={() => show(l.id)} className={l.active ? undefined : 'text-soft'}>
+              <TD at="title"><button type="button" className="select-text rounded text-left font-medium" onClick={() => show(l.id)}>{l.name}</button> {!l.active && <Badge>Not in use</Badge>}{l.kind === 'site' && l.is_outlet === false && <Badge>Not an outlet</Badge>}</TD>
+              <TD at="break">{l.address}</TD>
+              <TD at="break">{l.manager_name && <span className="mr-2">{l.manager_name}</span>}{l.manager_mobile && call(l.manager_mobile)}</TD>
+              <TD at="value" align="right">{n || <span className="text-soft">0</span>}</TD>
+            </TR>
+          )
+        })}
+      </TBody>
+    </Table>
   )
-}
-
-function LocationCard({ loc, onEdit }) {
-  const Icon = ICON[loc.kind]
   return (
-    <Card hover className="cursor-pointer" onClick={onEdit}>
-      <div className="flex items-start gap-3">
-        <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 border border-white/10 text-zinc-300 shrink-0"><Icon className="w-4 h-4" /></span>
-        <div className="min-w-0">
-          <div className="font-medium text-zinc-100 flex items-center gap-2">
-            <span className="truncate">{loc.name}</span>
-            {!loc.active && <Badge size="sm">Inactive</Badge>}
-            {loc.kind === 'site' && !loc.is_outlet && <Badge size="sm" tone="violet" className="shrink-0 whitespace-nowrap">Not an outlet</Badge>}
-          </div>
-          {loc.address && <div className="text-xs text-zinc-400 mt-0.5">{loc.address}</div>}
-          {loc.manager_name && <div className="text-xs text-zinc-500 mt-1">{loc.manager_name}{loc.manager_mobile ? ` · ${loc.manager_mobile}` : ''}</div>}
-        </div>
+    <>
+      <PageHeader title="Places" description="Where stock can be: your office, the vehicles and your clients’ outlets." actions={<>{can.finance && <Button variant="subtle" onClick={() => setClient({})}>Add a client</Button>}<Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setPlace({ kind: 'site' })}>Add a place</Button></>} />
+      <div className="space-y-9">
+        <Section id="ours" title="Ours">{table(locations.filter(l => l.kind !== 'site'), 'Our places')}</Section>
+        {clients.map(c => {
+          const mine = locations.filter(l => l.client_id === c.id)
+          return (
+            <Section key={c.id} id={`c-${c.id}`} title={c.company || c.contact_name} note={list([c.company && c.contact_name, `documents ${c.doc_ref}`])} actions={<>{can.finance && <Button size="sm" variant="ghost" onClick={() => setClient(c)}>Edit client</Button>}<Button size="sm" variant="ghost" onClick={() => setPlace({ kind: 'site', client_id: c.id })}>Add a place</Button></>}>
+              {mine.length ? table(mine, `Places of ${c.company || c.contact_name}`) : <p className="text-soft">No places yet.</p>}
+            </Section>
+          )
+        })}
       </div>
-    </Card>
-  )
-}
-
-function LocationFormModal({ open, onClose, location, clients, onSaved }) {
-  const toast = useToast()
-  const [f, setF] = useState({})
-  const [busy, setBusy] = useState(false)
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }))
-
-  useEffect(() => {
-    if (open) setF(location ?? { kind: 'site', name: '', client_id: clients[0]?.id ?? '', address: '', manager_name: '', manager_mobile: '', is_outlet: true, active: true, sort_order: 100 })
-  }, [open, location, clients])
-
-  async function submit(e) {
-    e.preventDefault()
-    if (!f.name?.trim()) { toast.error('Name is required'); return }
-    if (f.kind === 'site' && !f.client_id) { toast.error('Choose the client this site belongs to'); return }
-    setBusy(true)
-    try {
-      await saveLocation({
-        ...(location ? { id: location.id } : {}),
-        kind: f.kind, name: f.name.trim(), client_id: f.kind === 'site' ? f.client_id : null,
-        address: f.address?.trim() || null, manager_name: f.manager_name?.trim() || null, manager_mobile: f.manager_mobile?.trim() || null,
-        is_outlet: f.kind === 'site' ? f.is_outlet : true, active: f.active, sort_order: Number(f.sort_order) || 100
-      })
-      toast.success('Location saved'); onSaved?.(); onClose()
-    } catch (err) { toast.error(err.message || 'Could not save') } finally { setBusy(false) }
-  }
-
-  return (
-    <Modal open={open} onClose={onClose} title={location ? 'Edit location' : 'New location'}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={busy}>Save</Button></>}>
-      <form onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="Kind" value={f.kind} disabled={!!location} onChange={e => set('kind', e.target.value)}
-            options={[{ value: 'site', label: 'Client site' }, { value: 'vehicle', label: 'Vehicle' }, { value: 'office', label: 'Office' }]} />
-          {f.kind === 'site' && (
-            <Select label="Client" value={f.client_id} onChange={e => set('client_id', e.target.value)}
-              options={clients.map(c => ({ value: c.id, label: c.company || c.contact_name }))} />
-          )}
-        </div>
-        <Input label="Name" value={f.name ?? ''} onChange={e => set('name', e.target.value)} placeholder={f.kind === 'vehicle' ? 'e.g. Van 2' : 'e.g. Royal Wine Stores'} />
-        <Input label="Address" value={f.address ?? ''} onChange={e => set('address', e.target.value)} />
-        {f.kind === 'site' && (
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Manager name" value={f.manager_name ?? ''} onChange={e => set('manager_name', e.target.value)} placeholder="Mr. …" />
-            <Input label="Manager mobile" value={f.manager_mobile ?? ''} onChange={e => set('manager_mobile', e.target.value)} />
+      <Drawer open={!!seen} onClose={() => show(null)} title={seen?.name}>
+        {seen && <div className="space-y-6 px-5 pb-8 pt-4">
+          <DetailStrip items={[['Kind', KIND[seen.kind]], ['Address', seen.address], seen.kind === 'site' && ['Manager', seen.manager_name], seen.kind === 'site' && ['Phone', seen.manager_mobile && call(seen.manager_mobile)]]} />
+          <section>
+            <h3 className="mb-1 font-semibold">{seen.kind === 'site' ? 'Delivered there' : 'There now'}</h3>
+            {inside.length ? <ul className="divide-y divide-line border-y border-line">{inside.map(({ p, n }) => <li key={p.id} className="flex justify-between gap-4 py-2"><span>{p.name}</span><span className="num font-medium">{n}</span></li>)}</ul> : <p className="text-soft">Nothing.</p>}
+            {inside.length > 0 && <p className="mt-1 text-sm text-soft">{count(inside.reduce((s, x) => s + x.n, 0), 'piece')}</p>}
+          </section>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="subtle" leftIcon={<Pencil className="h-4 w-4" />} onClick={() => setPlace(seen)}>Edit</Button>
+            <Button variant="subtle" onClick={() => navigate(`/inventory/movements?location=${seen.id}`)}>What came and went</Button>
+            {seen.kind === 'site' && <Button variant="subtle" onClick={() => navigate(`/inventory/documents?place=${seen.id}`)}>Documents</Button>}
           </div>
-        )}
-        <div className="flex flex-wrap gap-5">
-          {f.kind === 'site' && <Check label="Outlet (branch)" checked={!!f.is_outlet} onChange={v => set('is_outlet', v)} />}
-          <Check label="Active" checked={!!f.active} onChange={v => set('active', v)} />
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function ClientFormModal({ open, onClose, client, onSaved }) {
-  const toast = useToast()
-  const [f, setF] = useState({})
-  const [pm, setPm] = useState({ customers: [], projects: [] })
-  const [busy, setBusy] = useState(false)
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }))
-
-  useEffect(() => {
-    if (!open) return
-    setF(client ?? { contact_name: '', company: '', mobile: '', doc_ref: `${new Date().getFullYear()}-`, quotation_no: '', project_title: '', notes: '', customer_id: '', project_id: '' })
-    listPmCustomersAndProjects().then(setPm).catch(() => {})
-  }, [open, client])
-
-  async function submit(e) {
-    e.preventDefault()
-    if (!f.contact_name?.trim()) { toast.error('Contact name is required'); return }
-    if (!/^\d{4}-\d{3}$/.test(f.doc_ref ?? '')) { toast.error('Document reference must look like 2026-085'); return }
-    setBusy(true)
-    try {
-      await saveClient({
-        ...(client ? { id: client.id } : {}),
-        contact_name: f.contact_name.trim(), company: f.company?.trim() || null, mobile: f.mobile?.trim() || null,
-        doc_ref: f.doc_ref, quotation_no: f.quotation_no?.trim() || null, project_title: f.project_title?.trim() || null,
-        notes: f.notes?.trim() || null, customer_id: f.customer_id || null, project_id: f.project_id || null
-      })
-      toast.success('Client saved'); onSaved?.(); onClose()
-    } catch (err) { toast.error(err.message || 'Could not save') } finally { setBusy(false) }
-  }
-
-  return (
-    <Modal open={open} onClose={onClose} width="lg" title={client ? 'Edit client' : 'New client'}
-      description="Names and numbers printed on delivery notes, invoices and receipts."
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={busy}>Save</Button></>}>
-      <form onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Input label="Contact name (as printed)" value={f.contact_name ?? ''} onChange={e => set('contact_name', e.target.value)} placeholder="Mr. …" />
-          <Input label="Company" value={f.company ?? ''} onChange={e => set('company', e.target.value)} />
-          <Input label="Mobile" value={f.mobile ?? ''} onChange={e => set('mobile', e.target.value)} />
-          <Input label="Document reference" value={f.doc_ref ?? ''} disabled={!!client} onChange={e => set('doc_ref', e.target.value)} hint="Year-project, e.g. 2026-085 → WIT-INV-2026-085-01" />
-          <Input label="Quotation number" value={f.quotation_no ?? ''} onChange={e => set('quotation_no', e.target.value)} placeholder="WIT-Q-2026-085-R1" />
-          <Input label="Project / system name" value={f.project_title ?? ''} onChange={e => set('project_title', e.target.value)} placeholder="Liquor Store Management System" />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="PM customer (for cashflow)" value={f.customer_id ?? ''} onChange={e => set('customer_id', e.target.value)}
-            options={[{ value: '', label: 'Not linked' }, ...pm.customers.map(c => ({ value: c.id, label: c.company ? `${c.name} — ${c.company}` : c.name }))]} />
-          <Select label="PM project" value={f.project_id ?? ''} onChange={e => set('project_id', e.target.value)}
-            options={[{ value: '', label: 'Not linked' }, ...pm.projects.filter(p => !f.customer_id || p.customer_id === f.customer_id).map(p => ({ value: p.id, label: p.name }))]} />
-        </div>
-        <Textarea label="Notes" rows={3} value={f.notes ?? ''} onChange={e => set('notes', e.target.value)} hint="Inventory staff can read this, so leave out fees and payment terms." />
-      </form>
-    </Modal>
+        </div>}
+      </Drawer>
+      <PlaceForm place={place} clients={clients} onClose={() => setPlace(null)} onSaved={reload} />
+      {can.finance && <ClientForm client={client} onClose={() => setClient(null)} onSaved={reload} />}
+    </>
   )
 }

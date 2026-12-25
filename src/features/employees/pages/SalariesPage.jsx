@@ -1,376 +1,151 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, ChevronLeft, ChevronRight, Sparkles, Wallet, MoreHorizontal, Pencil, Trash2, CheckCircle2, RotateCcw, HandCoins, X } from 'lucide-react'
+import { HandCoins, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
-import Button from '@/components/ui/Button'
-import Card from '@/components/ui/Card'
-import Badge from '@/components/ui/Badge'
 import Avatar from '@/components/ui/Avatar'
-import EmptyState from '@/components/ui/EmptyState'
-import Spinner from '@/components/ui/Spinner'
-import DropdownMenu from '@/components/ui/DropdownMenu'
-import DownloadPdfButton from '@/components/ui/DownloadPdfButton'
+import Button from '@/components/ui/Button'
+import { Section } from '@/components/ui/Card'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
-import { Table, THead, TR, TH, TD } from '@/components/ui/Table'
-import { useDisclosure } from '@/hooks/useDisclosure'
+import DownloadPdfButton from '@/components/ui/DownloadPdfButton'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import Money from '@/components/ui/Money'
+import MonthPicker, { useMonth } from '@/components/ui/MonthPicker'
+import Stats from '@/components/ui/Stats'
+import { Table, TableBones, TBody, TD, TFoot, TH, THead, TR } from '@/components/ui/Table'
 import { useToast } from '@/context/ToastContext'
-import { formatLKR, formatMonth, formatDate, formatNumber } from '@/lib/format'
-import {
-  listSalaries, deleteSalary, paySalary, unpaySalary, generateMonthlySalaries,
-  listAdvances, cancelAdvance, outstandingAdvanceTotals
-} from '../api'
-import SalaryFormModal from '../components/SalaryFormModal'
+import { useLoad } from '@/hooks/useLoad'
+import { useTitle } from '@/hooks/usePage'
+import { count, formatDate, formatLKR, formatMonth, formatNumber } from '@/lib/format'
+import { say } from '@/lib/errors'
+import { cancelAdvance, deleteSalary, generateMonthlySalaries, listAdvances, listEmployees, listSalaries, unpaySalary } from '../api'
 import AdvanceFormModal from '../components/AdvanceFormModal'
+import PaySalaryDialog from '../components/PaySalaryDialog'
+import SalaryFormModal from '../components/SalaryFormModal'
+import { SalaryStatus } from '../components/SalaryStatus'
+
+const sum = (list, key) => list.reduce((s, x) => s + Number(x[key] ?? 0), 0)
+
+async function load(at) {
+  const [salaries, advances, employees] = await Promise.all([listSalaries(at), listAdvances({ status: 'outstanding' }), listEmployees({ activeOnly: true })])
+  return { salaries: salaries.sort((a, b) => (a.employee?.full_name ?? '').localeCompare(b.employee?.full_name ?? '')), advances, employees }
+}
 
 export default function SalariesPage() {
   const toast = useToast()
-  const formDisc = useDisclosure()
-  const advanceDisc = useDisclosure()
-  const confirmDisc = useDisclosure()
-  const cancelAdvDisc = useDisclosure()
-  const today = new Date()
-  const [year, setYear] = useState(today.getFullYear())
-  const [month, setMonth] = useState(today.getMonth() + 1)
-  const [items, setItems] = useState([])
-  const [advances, setAdvances] = useState([])
-  const [advanceTotals, setAdvanceTotals] = useState({})
-  const [loading, setLoading] = useState(true)
-  const [editing, setEditing] = useState(null)
-  const [deleting, setDeleting] = useState(null)
-  const [cancelingAdv, setCancelingAdv] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [generating, setGenerating] = useState(false)
+  const [at, setMonth] = useMonth()
+  const { data, error, loading, reload } = useLoad(`salaries:${at.year}-${at.month}`, () => load(at))
+  const [form, setForm] = useState(null)
+  const [advancing, setAdvancing] = useState(false)
+  const [paying, setPaying] = useState(null)
+  const [asking, setAsking] = useState(null) // { kind: 'delete' | 'unpay' | 'advance', it }
+  const [busy, setBusy] = useState('')
+  useTitle('Salaries')
 
-  useEffect(() => { document.title = 'Salaries · WEDDZ PM'; load() }, [year, month])
+  const month = formatMonth(at.year, at.month), list = data?.salaries ?? []
+  const paid = list.filter(s => s.status === 'paid'), open = list.filter(s => s.status !== 'paid')
+  const missing = (data?.employees ?? []).filter(e => !list.some(s => s.employee_id === e.id))
+  const advanceOf = s => (s && s.status !== 'paid' ? sum((data?.advances ?? []).filter(a => a.employee_id === s.employee_id), 'amount') : 0)
 
-  async function load() {
-    setLoading(true)
-    try {
-      const [sal, adv, totals] = await Promise.all([
-        listSalaries({ year, month }),
-        listAdvances({ status: 'outstanding' }),
-        outstandingAdvanceTotals()
-      ])
-      setItems(sal); setAdvances(adv); setAdvanceTotals(totals)
-    }
-    catch (err) { toast.error(err.message || 'Failed to load') }
-    finally { setLoading(false) }
+  async function run(kind, work, done, failed) {
+    setBusy(kind)
+    try { await work(); toast.success(done); setAsking(null); await reload() }
+    catch (err) { toast.error(say(err, failed)) }
+    finally { setBusy('') }
   }
-
-  function shiftMonth(delta) {
-    const d = new Date(year, month - 1 + delta, 1)
-    setYear(d.getFullYear()); setMonth(d.getMonth() + 1)
+  const make = () => run('make', () => generateMonthlySalaries(at.year, at.month), `${count(missing.length, 'salary', 'salaries')} for ${month} ${missing.length === 1 ? 'is' : 'are'} ready.`, 'The salaries were not made.')
+  const { kind, it } = asking ?? {}
+  const questions = {
+    delete: { title: `Delete this salary of ${it?.employee?.full_name}?`, label: 'Delete salary', text: it?.status === 'paid' ? 'Its expense goes too, and an advance that was taken off is open again. This cannot be undone.' : 'This cannot be undone.', go: async () => { if (it.status === 'paid') await unpaySalary(it.id); await deleteSalary(it.id) }, done: 'Salary deleted.', failed: 'The salary was not deleted.' },
+    unpay: { title: `${it?.employee?.full_name} was not paid?`, label: 'Yes, not paid', text: `The expense of ${formatLKR(it?.net_amount)} is taken out of Cashflow, and an advance that was taken off is open again.`, go: () => unpaySalary(it.id), done: 'The salary is open again.', failed: 'It was not changed.' },
+    advance: { title: 'Cancel this advance?', label: 'Cancel advance', back: 'Keep it', text: `${formatLKR(it?.amount)} for ${it?.employee?.full_name}. Its expense is taken out of Cashflow.`, go: () => cancelAdvance(it.id), done: 'Advance cancelled.', failed: 'The advance was not cancelled.' }
   }
-
-  async function generate() {
-    setGenerating(true)
-    try {
-      const created = await generateMonthlySalaries(year, month)
-      if (created.length === 0) {
-        toast.info('All active employees already have salaries for this month.')
-      } else {
-        toast.success(`Generated ${created.length} salary ${created.length === 1 ? 'row' : 'rows'} at base salary.`)
-      }
-      load()
-    } catch (err) {
-      toast.error(err.message || 'Generate failed')
-    } finally {
-      setGenerating(false)
-    }
-  }
-
-  async function onPay(s) {
-    try {
-      await paySalary(s.id)
-      toast.success(`${s.employee?.full_name} paid for ${formatMonth(s.period_year, s.period_month)}`)
-      load()
-    } catch (err) {
-      toast.error(err.message || 'Mark paid failed')
-    }
-  }
-
-  async function onUnpay(s) {
-    try {
-      await unpaySalary(s.id)
-      toast.success('Reverted to pending')
-      load()
-    } catch (err) {
-      toast.error(err.message || 'Unpay failed')
-    }
-  }
-
-  async function confirmDelete() {
-    if (!deleting) return
-    setBusy(true)
-    try {
-      // If paid, unpay first to drop the linked expense (also un-settles
-      // any advances back to outstanding).
-      if (deleting.status === 'paid') await unpaySalary(deleting.id)
-      await deleteSalary(deleting.id)
-      toast.success('Salary removed')
-      confirmDisc.onClose()
-      load()
-    } catch (err) {
-      toast.error(err.message || 'Failed to delete')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function confirmCancelAdvance() {
-    if (!cancelingAdv) return
-    setBusy(true)
-    try {
-      await cancelAdvance(cancelingAdv.id)
-      toast.success('Advance cancelled — its expense was reversed')
-      cancelAdvDisc.onClose()
-      load()
-    } catch (err) {
-      toast.error(err.message || 'Failed to cancel advance')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const totals = useMemo(() => ({
-    total: items.reduce((s, r) => s + Number(r.net_amount ?? 0), 0),
-    paid:  items.filter(r => r.status === 'paid').reduce((s, r) => s + Number(r.net_amount ?? 0), 0),
-    pending: items.filter(r => r.status === 'pending').reduce((s, r) => s + Number(r.net_amount ?? 0), 0)
-  }), [items])
+  const ask = questions[kind]
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         title="Salaries"
-        description="Run monthly salaries. Marking as paid creates a linked expense automatically."
-        actions={
-          <>
-            <Link to="/employees"><Button variant="subtle">Employees →</Button></Link>
-            <DownloadPdfButton
-              disabled={loading || items.length === 0}
-              data={() => ({
-                title: `Salaries — ${formatMonth(year, month)}`,
-                subtitle: `${items.length} ${items.length === 1 ? 'record' : 'records'}`,
-                orientation: 'landscape',
-                columns: [
-                  { header: 'Employee', dataKey: 'emp' },
-                  { header: 'Base (LKR)', dataKey: 'base', align: 'right' },
-                  { header: 'Bonus (LKR)', dataKey: 'bonus', align: 'right' },
-                  { header: 'Deductions (LKR)', dataKey: 'ded', align: 'right' },
-                  { header: 'Net (LKR)', dataKey: 'net', align: 'right' },
-                  { header: 'Status', dataKey: 'status' },
-                  { header: 'Paid on', dataKey: 'paid' }
-                ],
-                rows: items.map(s => ({
-                  emp: s.employee?.full_name ?? '—',
-                  base: formatNumber(s.amount),
-                  bonus: formatNumber(s.bonus),
-                  ded: formatNumber(s.deductions),
-                  net: formatNumber(s.net_amount),
-                  status: s.status === 'paid' ? 'PAID' : 'PENDING',
-                  paid: s.paid_on ? formatDate(s.paid_on) : '—'
-                })),
-                summary: [
-                  { label: 'Total net', value: formatLKR(totals.total) },
-                  { label: 'Pending', value: formatLKR(totals.pending) },
-                  { label: 'Paid', value: formatLKR(totals.paid) }
-                ]
-              })}
-            />
-            <Button variant="subtle" leftIcon={<HandCoins className="w-4 h-4" />} onClick={advanceDisc.onOpen}>Give advance</Button>
-            <Button leftIcon={<Plus className="w-4 h-4" />} onClick={() => { setEditing(null); formDisc.onOpen() }}>Add salary</Button>
-          </>
-        }
+        actions={<>
+          <DownloadPdfButton disabled={!list.length} data={() => ({
+            title: `Salaries, ${month}`, subtitle: count(list.length, 'employee'), orientation: 'landscape',
+            columns: [{ header: 'Employee', dataKey: 'emp' }, { header: 'Salary (LKR)', dataKey: 'base', align: 'right' }, { header: 'Bonus (LKR)', dataKey: 'bonus', align: 'right' }, { header: 'Taken off (LKR)', dataKey: 'ded', align: 'right' }, { header: 'To pay (LKR)', dataKey: 'net', align: 'right' }, { header: 'Status', dataKey: 'status' }, { header: 'Paid on', dataKey: 'paid' }],
+            rows: list.map(s => ({ emp: s.employee?.full_name ?? '—', base: formatNumber(s.amount), bonus: formatNumber(s.bonus), ded: formatNumber(s.deductions), net: formatNumber(s.net_amount), status: s.status === 'paid' ? 'Paid' : 'To pay', paid: s.paid_on ? formatDate(s.paid_on) : '—' })),
+            summary: [{ label: 'Still to pay', value: formatLKR(sum(open, 'net_amount')) }, { label: 'Paid', value: formatLKR(sum(paid, 'net_amount')) }, { label: 'Total', value: formatLKR(sum(list, 'net_amount')) }]
+          })} />
+          <Button variant="subtle" leftIcon={<HandCoins className="h-4 w-4" />} onClick={() => setAdvancing(true)}>Give advance</Button>
+          <Button variant="subtle" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setForm('new')}>Add salary</Button>
+        </>}
       />
-
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        <Card className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => shiftMonth(-1)}><ChevronLeft className="w-4 h-4" /></Button>
-          <div className="flex-1 text-center">
-            <div className="text-xs uppercase tracking-widest text-zinc-500">Period</div>
-            <div className="font-semibold text-zinc-100">{formatMonth(year, month)}</div>
+      <MonthPicker value={at} onChange={setMonth} />
+      {error && !data ? <LoadError error={error} onRetry={reload} what="the salaries" /> : <>
+        <Stats className="my-4" loading={loading} items={[
+          { label: 'Still to pay', value: <Money value={sum(open, 'net_amount')} />, note: count(open.length, 'person', 'people') },
+          { label: 'Paid', value: <Money value={sum(paid, 'net_amount')} />, note: count(paid.length, 'person', 'people') },
+          { label: 'Together', value: <Money value={sum(list, 'net_amount')} /> }
+        ]} />
+        {!loading && list.length > 0 && missing.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded bg-accent-soft px-4 py-2.5">
+            <p className="min-w-0 flex-1">{missing.map(e => e.full_name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no salary for {month} yet.</p>
+            <Button size="sm" loading={busy === 'make'} onClick={make}>Add with the usual salary</Button>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => shiftMonth(1)}><ChevronRight className="w-4 h-4" /></Button>
-        </Card>
-        <SummaryTile label="Total"   value={formatLKR(totals.total)} />
-        <SummaryTile label="Pending" value={formatLKR(totals.pending)} tone="amber" />
-        <SummaryTile label="Paid"    value={formatLKR(totals.paid)}    tone="emerald" />
-      </div>
-
-      <div className="flex items-center gap-2">
-        <Button onClick={generate} loading={generating} leftIcon={<Sparkles className="w-4 h-4" />} variant="subtle">
-          Generate {formatMonth(year, month)} from base salaries
-        </Button>
-      </div>
-
-      {/* Outstanding advances — money already paid out, waiting to be
-          deducted from each employee's next paid salary. */}
-      {advances.length > 0 && (
-        <Card padded={false}>
-          <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                <HandCoins className="w-4 h-4 text-amber-300" />
-              </span>
-              <h3 className="text-sm font-semibold text-zinc-100">Outstanding advances</h3>
-              <Badge tone="amber">{formatLKR(advances.reduce((s, a) => s + Number(a.amount ?? 0), 0))}</Badge>
-            </div>
-            <span className="text-xs text-zinc-500">Auto-deducted when each employee's salary is marked paid.</span>
-          </div>
-          <Table className="border-0">
-            <THead>
-              <TR><TH>Employee</TH><TH>Date</TH><TH>Notes</TH><TH align="right">Amount</TH><TH align="right">Actions</TH></TR>
-            </THead>
-            <tbody>
-              {advances.map(a => (
-                <TR key={a.id}>
-                  <TD>
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={a.employee?.full_name} size="sm" />
-                      <span className="font-medium text-zinc-100">{a.employee?.full_name ?? '—'}</span>
-                    </div>
-                  </TD>
-                  <TD className="text-zinc-400">{formatDate(a.advance_date)}</TD>
-                  <TD className="text-zinc-400 max-w-[280px] truncate">{a.notes || <span className="text-zinc-600">—</span>}</TD>
-                  <TD align="right" className="font-semibold text-amber-200">{formatLKR(a.amount)}</TD>
-                  <TD align="right">
-                    <Button size="xs" variant="subtle" leftIcon={<X className="w-3.5 h-3.5" />} onClick={() => { setCancelingAdv(a); cancelAdvDisc.onOpen() }}>
-                      Cancel
-                    </Button>
-                  </TD>
-                </TR>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-      )}
-
-      {loading ? (
-        <div className="glass rounded-2xl p-12 flex justify-center"><Spinner size="lg" /></div>
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={Wallet}
-          title="No salaries for this month"
-          description="Generate from base salaries or add one manually."
-        />
-      ) : (
-        <div>
-          <Table>
-            <THead>
-              <TR>
-                <TH>Employee</TH>
-                <TH align="right">Base</TH><TH align="right">Bonus</TH>
-                <TH align="right">Deductions</TH><TH align="right">Net</TH>
-                <TH>Status</TH><TH>Paid on</TH>
-                <TH align="right">Actions</TH>
-              </TR>
-            </THead>
-            <tbody>
-              {items.map(s => (
+        )}
+        {loading ? <TableBones cols={6} rows={4} /> : !list.length ? (
+          <EmptyState
+            title={`No salaries for ${month} yet`} description={missing.length ? `Make them for all ${count(missing.length, 'employee')} with their usual salary, then change what is different.` : 'Add the people you pay under Employees first.'}
+            action={missing.length ? <Button loading={busy === 'make'} onClick={make}>Make the {month.split(' ')[0]} salaries</Button> : <Button to="/employees?new=1">Add employee</Button>}
+          />
+        ) : (
+          <Table label={`Salaries of ${month}`}>
+            <THead><TH>Employee</TH><TH align="right">Salary</TH><TH align="right">Bonus</TH><TH align="right">Taken off</TH><TH align="right">To pay (LKR)</TH><TH>Status</TH><TH><span className="sr-only">Pay</span></TH><TH><span className="sr-only">Actions</span></TH></THead>
+            <TBody>
+              {list.map(s => (
                 <TR key={s.id}>
-                  <TD>
-                    <div className="flex items-center gap-3">
-                      <Avatar name={s.employee?.full_name} size="sm" />
-                      <div>
-                        <div className="font-medium text-zinc-100">{s.employee?.full_name}</div>
-                        {s.employee?.role && <div className="text-xs text-zinc-500">{s.employee.role}</div>}
-                      </div>
-                    </div>
+                  <TD at="title">
+                    <div className="flex items-center gap-3"><Avatar name={s.employee?.full_name} size="sm" className="max-lg:hidden" /><Link to={`/employees/${s.employee?.slug ?? s.employee_id}`} className="font-medium hover:underline">{s.employee?.full_name}</Link></div>
                   </TD>
-                  <TD align="right">{formatLKR(s.amount)}</TD>
-                  <TD align="right">{formatLKR(s.bonus)}</TD>
-                  <TD align="right">{formatLKR(s.deductions)}</TD>
-                  <TD align="right" className="font-semibold text-zinc-100">
-                    {formatLKR(s.net_amount)}
-                    {/* Pending salaries: warn that an outstanding advance
-                        will be subtracted at pay time. */}
-                    {s.status === 'pending' && advanceTotals[s.employee_id] > 0 && (
-                      <div className="text-[10px] font-normal text-amber-300/90 mt-0.5">
-                        −{formatLKR(advanceTotals[s.employee_id])} advance on pay
-                      </div>
-                    )}
-                  </TD>
-                  <TD>{s.status === 'paid' ? <Badge tone="emerald" dot>Paid</Badge> : <Badge tone="amber" dot>Pending</Badge>}</TD>
-                  <TD className="text-zinc-400">{formatDate(s.paid_on)}</TD>
-                  <TD align="right">
-                    <div className="flex items-center gap-1.5 justify-end">
-                      {s.status === 'pending' ? (
-                        <Button size="xs" variant="success" leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />} onClick={() => onPay(s)}>Pay</Button>
-                      ) : (
-                        <Button size="xs" variant="subtle" leftIcon={<RotateCcw className="w-3.5 h-3.5" />} onClick={() => onUnpay(s)}>Unpay</Button>
-                      )}
-                      <DropdownMenu
-                        trigger={
-                          <button className="p-1 rounded-md hover:bg-white/5 text-zinc-400 hover:text-zinc-200">
-                            <MoreHorizontal className="w-4 h-4" />
-                          </button>
-                        }
-                        items={[
-                          { label: 'Edit', icon: Pencil, onClick: () => { setEditing(s); formDisc.onOpen() } },
-                          { separator: true },
-                          { label: 'Delete', icon: Trash2, danger: true, onClick: () => { setDeleting(s); confirmDisc.onOpen() } }
-                        ]}
-                      />
-                    </div>
+                  <TD at="hide" align="right"><Money value={s.amount} /></TD>
+                  <TD at="hide" align="right">{Number(s.bonus) ? <Money value={s.bonus} /> : '—'}</TD>
+                  <TD at="hide" align="right">{Number(s.deductions) ? <Money value={s.deductions} /> : '—'}</TD>
+                  <TD at="value" align="right" className="font-medium"><Money value={s.net_amount} />{advanceOf(s) > 0 && <div className="text-sm font-normal text-warn">advance <Money value={advanceOf(s)} /></div>}</TD>
+                  <TD><SalaryStatus salary={s} />{s.paid_on && <div className="num text-sm text-soft max-sm:inline"> {formatDate(s.paid_on)}</div>}</TD>
+                  <TD align="right">{s.status !== 'paid' && <Button size="sm" onClick={() => setPaying(s)}>Pay</Button>}</TD>
+                  <TD at="end" align="right">
+                    <RowMenu label={`Actions for ${s.employee?.full_name}`} items={[
+                      { label: 'Edit', icon: Pencil, onClick: () => setForm(s) },
+                      s.status === 'paid' && { label: 'Not paid after all…', icon: Undo2, onClick: () => setAsking({ kind: 'unpay', it: s }) },
+                      { label: 'Delete…', icon: Trash2, danger: true, onClick: () => setAsking({ kind: 'delete', it: s }) }
+                    ]} />
                   </TD>
                 </TR>
               ))}
-            </tbody>
+            </TBody>
+            <TFoot><TR><TD at="title">Total</TD><TD at="hide" /><TD at="hide" /><TD at="hide" /><TD at="value" align="right"><Money value={sum(list, 'net_amount')} /></TD><TD at="hide" /><TD at="hide" /><TD at="hide" /></TR></TFoot>
           </Table>
-        </div>
-      )}
-
-      <SalaryFormModal
-        open={formDisc.open}
-        onClose={formDisc.onClose}
-        salary={editing}
-        defaultPeriod={{ year, month }}
-        onSaved={load}
-      />
-      <AdvanceFormModal
-        open={advanceDisc.open}
-        onClose={advanceDisc.onClose}
-        onSaved={load}
-      />
-      <ConfirmDialog
-        open={confirmDisc.open}
-        onClose={confirmDisc.onClose}
-        onConfirm={confirmDelete}
-        title="Delete this salary record?"
-        description={
-          deleting
-            ? deleting.status === 'paid'
-              ? 'This will reverse the salary expense (and restore any settled advances to outstanding), then delete the salary record.'
-              : 'The salary record will be permanently removed.'
-            : ''
-        }
-        confirmLabel="Delete"
-        loading={busy}
-      />
-      <ConfirmDialog
-        open={cancelAdvDisc.open}
-        onClose={cancelAdvDisc.onClose}
-        onConfirm={confirmCancelAdvance}
-        title="Cancel this advance?"
-        description={
-          cancelingAdv
-            ? `The ${formatLKR(cancelingAdv.amount)} advance for ${cancelingAdv.employee?.full_name ?? 'this employee'} will be removed and its linked Salary expense reversed.`
-            : ''
-        }
-        confirmLabel="Cancel advance"
-        loading={busy}
-      />
-    </div>
-  )
-}
-
-function SummaryTile({ label, value, tone }) {
-  return (
-    <Card className="text-center sm:text-left">
-      <div className="text-xs uppercase tracking-widest text-zinc-500">{label}</div>
-      <div className={`mt-1 text-2xl font-semibold tabular-nums ${
-        tone === 'amber' ? 'text-amber-300' : tone === 'emerald' ? 'text-emerald-300' : 'text-zinc-100'
-      }`}>{value}</div>
-    </Card>
+        )}
+        {data?.advances.length > 0 && (
+          <Section id="advances" title="Advances not taken off yet" note="Each is taken off when that person’s next salary is paid." className="mt-9">
+            <Table label="Advances">
+              <THead><TH>Employee</TH><TH>Given on</TH><TH>Reason</TH><TH align="right">Amount (LKR)</TH><TH><span className="sr-only">Actions</span></TH></THead>
+              <TBody>
+                {data.advances.map(a => (
+                  <TR key={a.id}>
+                    <TD at="title" className="font-medium">{a.employee?.full_name ?? '—'}</TD>
+                    <TD className="num">{formatDate(a.advance_date)}</TD>
+                    <TD at="break">{a.notes}</TD>
+                    <TD at="value" align="right"><Money value={a.amount} /></TD>
+                    <TD at="end" align="right"><RowMenu label={`Actions for the advance of ${a.employee?.full_name}`} items={[{ label: 'Cancel this advance…', icon: Undo2, danger: true, onClick: () => setAsking({ kind: 'advance', it: a }) }]} /></TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          </Section>
+        )}
+      </>}
+      <SalaryFormModal open={!!form} onClose={() => setForm(null)} salary={form === 'new' ? null : form} period={at} onSaved={reload} />
+      <AdvanceFormModal open={advancing} onClose={() => setAdvancing(false)} onSaved={reload} />
+      <PaySalaryDialog salary={paying} advance={advanceOf(paying)} onClose={() => setPaying(null)} onPaid={reload} />
+      <ConfirmDialog open={!!asking} onClose={() => setAsking(null)} title={ask?.title} description={ask?.text} confirmLabel={ask?.label} cancelLabel={ask?.back ?? 'Cancel'} loading={busy === kind} onConfirm={() => run(kind, ask.go, ask.done, ask.failed)} />
+    </>
   )
 }

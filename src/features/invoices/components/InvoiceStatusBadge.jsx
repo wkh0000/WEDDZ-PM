@@ -1,22 +1,21 @@
-import Badge from '@/components/ui/Badge'
+import Status from '@/components/ui/Status'
+import { today } from '@/lib/dates'
 
-const map = {
-  draft:     { tone: 'default', label: 'Draft' },
-  sent:      { tone: 'indigo',  label: 'Sent' },
-  paid:      { tone: 'emerald', label: 'Paid' },
-  overdue:   { tone: 'rose',    label: 'Overdue' },
-  cancelled: { tone: 'zinc',    label: 'Cancelled' }
+const looks = {
+  draft:     ['open', 'plain', 'Draft'],
+  sent:      ['half', 'blue', 'Sent'],
+  paid:      ['done', 'good', 'Paid'],
+  overdue:   ['late', 'bad', 'Overdue'],
+  cancelled: ['stop', 'plain', 'Cancelled']
 }
 
-export function invoiceStatusBadge(status) {
-  const m = map[status] ?? { tone: 'default', label: status ?? 'Unknown' }
-  return <Badge tone={m.tone} dot>{m.label}</Badge>
+/** What an invoice is today: one that was sent and is past its day is overdue, whether or not somebody marked it. */
+export const invoiceState = i => (i.status === 'sent' && i.due_date && i.due_date < today() ? 'overdue' : i.status)
+export const isUnpaid = i => i.status === 'sent' || i.status === 'overdue'
+
+export function InvoiceStatus({ invoice, className }) {
+  const [mark, tone, label] = looks[invoiceState(invoice)] ?? ['open', 'plain', invoice.status ?? 'Unknown']
+  return <Status mark={mark} tone={tone} className={className}>{label}</Status>
 }
 
-export const INVOICE_STATUSES = [
-  { value: 'draft',     label: 'Draft' },
-  { value: 'sent',      label: 'Sent' },
-  { value: 'paid',      label: 'Paid' },
-  { value: 'overdue',   label: 'Overdue' },
-  { value: 'cancelled', label: 'Cancelled' }
-]
+export const INVOICE_STATUSES = Object.entries(looks).map(([value, [, , label]]) => ({ value, label }))

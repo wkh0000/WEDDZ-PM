@@ -8,7 +8,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "local:db": "docker start weddz-pm-qa-db || docker run -d --name weddz-pm-qa-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=pm -p 127.0.0.1:54339:5432 postgres:17-alpine",
+    "local:seed": "node scripts/local/seed.mjs",
+    "local:api": "node scripts/local/server.mjs",
+    "offline": "vite --mode offline --port 5180 --strictPort"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.1.0",

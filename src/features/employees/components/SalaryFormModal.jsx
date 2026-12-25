@@ -1,130 +1,61 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
+import Money from '@/components/ui/Money'
 import Select from '@/components/ui/Select'
 import Textarea from '@/components/ui/Textarea'
-import Button from '@/components/ui/Button'
-import { createSalary, updateSalary, listEmployees } from '../api'
+import { orNull, useForm } from '@/hooks/useForm'
+import { useLoad } from '@/hooks/useLoad'
 import { useToast } from '@/context/ToastContext'
-import { formatLKR } from '@/lib/format'
+import { formatMonth } from '@/lib/format'
+import { thisMonth } from '@/lib/dates'
+import { round2 } from '@/features/inventory/lib/money'
+import { createSalary, listEmployees, updateSalary } from '../api'
 
-export default function SalaryFormModal({ open, onClose, salary, defaultPeriod, onSaved }) {
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: formatMonth(2000, i + 1).split(' ')[0] }))
+
+export default function SalaryFormModal({ open, onClose, salary: s, period, onSaved }) {
   const toast = useToast()
-  const isEdit = !!salary
-  const [employees, setEmployees] = useState([])
-  const [form, setForm] = useState(empty())
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    listEmployees({ activeOnly: true }).then(setEmployees).catch(() => setEmployees([]))
-    setErrors({})
-    if (salary) {
-      setForm({
-        employee_id: salary.employee_id ?? '',
-        period_year: salary.period_year,
-        period_month: salary.period_month,
-        amount: salary.amount ?? 0,
-        bonus: salary.bonus ?? 0,
-        deductions: salary.deductions ?? 0,
-        notes: salary.notes ?? ''
-      })
-    } else {
-      const d = new Date()
-      setForm({
-        ...empty(),
-        period_year: defaultPeriod?.year ?? d.getFullYear(),
-        period_month: defaultPeriod?.month ?? d.getMonth() + 1
-      })
-    }
-  }, [open, salary, defaultPeriod])
-
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  const net = Number(form.amount ?? 0) + Number(form.bonus ?? 0) - Number(form.deductions ?? 0)
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.employee_id) errs.employee_id = 'Employee is required'
-    if (form.amount === '' || Number.isNaN(Number(form.amount))) errs.amount = 'Required'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-
-    setSubmitting(true)
-    try {
-      const payload = {
-        employee_id: form.employee_id,
-        period_year: Number(form.period_year),
-        period_month: Number(form.period_month),
-        amount: Number(form.amount),
-        bonus: Number(form.bonus ?? 0),
-        deductions: Number(form.deductions ?? 0),
-        notes: form.notes?.trim() || null
-      }
-      const saved = isEdit
-        ? await updateSalary(salary.id, payload)
-        : await createSalary(payload)
-      toast.success(isEdit ? 'Salary updated' : 'Salary added')
-      onSaved?.(saved)
+  const { data: employees = [] } = useLoad('employees', listEmployees)
+  const at = period ?? thisMonth()
+  const f = useForm(open, () => ({
+    employee_id: s?.employee_id ?? '', period_year: String(s?.period_year ?? at.year), period_month: String(s?.period_month ?? at.month),
+    amount: s ? String(Number(s.amount)) : '', bonus: Number(s?.bonus) ? String(Number(s.bonus)) : '', deductions: Number(s?.deductions) ? String(Number(s.deductions)) : '', notes: s?.notes ?? ''
+  }))
+  const v = f.form, net = round2(Number(v.amount || 0) + Number(v.bonus || 0) - Number(v.deductions || 0))
+  const save = () => f.submit(
+    v => ({ employee_id: !v.employee_id && 'Whose salary is it?', amount: v.amount === '' && 'How much?', deductions: net < 0 && 'More is taken off than there is.' }),
+    async v => {
+      const values = { employee_id: v.employee_id, period_year: Number(v.period_year), period_month: Number(v.period_month), amount: Number(v.amount), bonus: Number(v.bonus || 0), deductions: Number(v.deductions || 0), notes: orNull(v.notes) }
+      try { if (s) await updateSalary(s.id, values); else await createSalary(values) }
+      catch (err) { throw err.code === '23505' ? new Error(`This person already has a salary for ${formatMonth(values.period_year, values.period_month)}.`) : err }
+      toast.success('Salary saved.')
+      onSaved?.()
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
+    }, 'The salary was not saved.')
 
-  const months = Array.from({ length: 12 }, (_, i) => ({
-    value: i + 1, label: new Date(2000, i, 1).toLocaleString('en', { month: 'long' })
-  }))
-  const years = Array.from({ length: 6 }, (_, i) => ({
-    value: new Date().getFullYear() - 2 + i, label: String(new Date().getFullYear() - 2 + i)
-  }))
-
+  const years = Array.from({ length: 6 }, (_, i) => String(thisMonth().year - 3 + i))
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Salary' : 'Add Salary'}
-      width="md"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Add salary'}</Button>
-        </>
-      }
+    <FormModal
+      open={open} onClose={onClose} form={f} onSubmit={save} submitLabel={s ? 'Save' : 'Add salary'}
+      title={s ? s.employee?.full_name ?? 'Salary' : 'Add a salary'} description={s && `${formatMonth(s.period_year, s.period_month)}${s.status === 'paid' ? '. Already paid: its expense changes too.' : ''}`}
     >
-      <form onSubmit={onSubmit} className="space-y-4">
+      {!s && <>
         <Select
-          label="Employee *"
-          value={form.employee_id}
-          onChange={set('employee_id')}
-          placeholder="Select an employee"
-          error={errors.employee_id}
-          disabled={isEdit}
-          options={employees.map(e => ({ value: e.id, label: e.full_name }))}
+          label="Employee" placeholder="Choose somebody" options={employees.filter(e => e.active).map(e => ({ value: e.id, label: e.full_name }))} {...f.field('employee_id')}
+          onChange={e => f.set(x => ({ employee_id: e.target.value, amount: x.amount || String(Number(employees.find(p => p.id === e.target.value)?.base_salary ?? 0) || '') }))}
         />
         <div className="grid grid-cols-2 gap-4">
-          <Select label="Year" value={form.period_year} onChange={set('period_year')} options={years} disabled={isEdit} />
-          <Select label="Month" value={form.period_month} onChange={set('period_month')} options={months} disabled={isEdit} />
+          <Select label="Month" options={MONTHS} {...f.field('period_month')} />
+          <Select label="Year" options={years} {...f.field('period_year')} />
         </div>
-        <Input label="Amount (LKR) *" type="number" step="0.01" min="0" prefix="LKR" value={form.amount} onChange={set('amount')} error={errors.amount} />
-        <div className="grid grid-cols-2 gap-4">
-          <Input label="Bonus" type="number" step="0.01" min="0" prefix="LKR" value={form.bonus} onChange={set('bonus')} />
-          <Input label="Deductions" type="number" step="0.01" min="0" prefix="LKR" value={form.deductions} onChange={set('deductions')} />
-        </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 flex items-center justify-between">
-          <span className="text-sm text-zinc-400">Net amount</span>
-          <span className="text-lg font-semibold text-zinc-100 tabular-nums">{formatLKR(net)}</span>
-        </div>
-        <Textarea label="Notes" value={form.notes} onChange={set('notes')} rows={2} />
-      </form>
-    </Modal>
+      </>}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Salary" type="number" min={0} step="0.01" {...f.field('amount')} />
+        <Input label="Bonus" optional type="number" min={0} step="0.01" {...f.field('bonus')} />
+        <Input label="Taken off" optional type="number" min={0} step="0.01" {...f.field('deductions')} />
+      </div>
+      <div className="flex items-center justify-between rounded bg-side px-3 py-2.5"><span>To pay</span><strong className="wide text-md font-semibold" aria-live="polite"><Money value={net} /></strong></div>
+      <Textarea label="Notes" optional rows={2} {...f.field('notes')} />
+    </FormModal>
   )
-}
-
-function empty() {
-  return { employee_id: '', period_year: '', period_month: '', amount: 0, bonus: 0, deductions: 0, notes: '' }
 }

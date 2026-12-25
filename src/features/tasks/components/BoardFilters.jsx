@@ -1,92 +1,29 @@
-import { Filter, X } from 'lucide-react'
-import Avatar from '@/components/ui/Avatar'
+import { useState } from 'react'
+import { SlidersHorizontal } from 'lucide-react'
+import Button from '@/components/ui/Button'
+import { SearchInput } from '@/components/ui/Input'
+import Select from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
+import { PRIORITIES, VIEWS } from '../lib/words'
 
-const PRIORITIES = [
-  { value: 'low',    label: 'Low',    color: 'bg-zinc-500' },
-  { value: 'medium', label: 'Medium', color: 'bg-sky-500' },
-  { value: 'high',   label: 'High',   color: 'bg-amber-500' },
-  { value: 'urgent', label: 'Urgent', color: 'bg-rose-500' }
-]
+export const NO_FILTER = { show: '', person: '', priority: '', label: '', q: '' }
 
-export default function BoardFilters({ filters, setFilters, profiles, labels }) {
-  const has = filters.assignee || filters.priority || filters.label
-  function clear() { setFilters({ assignee: null, priority: null, label: null }) }
-
+export default function BoardFilters({ value: f, onChange, people, labels }) {
+  const [open, setOpen] = useState(false)
+  const put = key => e => onChange({ ...f, [key]: e.target.value })
+  const n = ['show', 'person', 'priority', 'label'].filter(k => f[k]).length
+  const pick = (key, label, all, options) => <Select small hideLabel label={label} value={f[key]} onChange={put(key)} placeholder={all} options={options} wrapClassName="sm:w-40" className={f[key] ? 'border-accent' : undefined} />
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
-        <Filter className="w-3.5 h-3.5" />
-        <span className="uppercase tracking-widest text-[10px]">Filter</span>
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <SearchInput value={f.q} onChange={q => onChange({ ...f, q })} placeholder="Search tasks" label="Search tasks" className="flex-1 sm:w-56 sm:flex-none" />
+      <Button variant="subtle" className="md:hidden" aria-expanded={open} leftIcon={<SlidersHorizontal className="h-4 w-4" />} onClick={() => setOpen(o => !o)}>Filter{n ? ` (${n})` : ''}</Button>
+      <div className={cn('grid w-full grid-cols-2 gap-2 md:flex md:w-auto', !open && 'max-md:hidden')}>
+        {pick('show', 'Which tasks', 'All tasks', VIEWS)}
+        {pick('person', 'Person', 'Everybody', people.map(p => ({ value: p.id, label: p.full_name })))}
+        {pick('priority', 'Priority', 'Any priority', PRIORITIES)}
+        {labels.length > 0 && pick('label', 'Label', 'Any label', labels.map(l => ({ value: l.id, label: l.name })))}
       </div>
-
-      {/* Assignees */}
-      <div className="flex items-center gap-1">
-        {profiles.map(p => (
-          <button
-            key={p.id}
-            onClick={() => setFilters(f => ({ ...f, assignee: f.assignee === p.id ? null : p.id }))}
-            title={p.full_name || p.email}
-            className={cn(
-              'rounded-full transition-all',
-              filters.assignee === p.id
-                ? 'ring-2 ring-indigo-400'
-                : filters.assignee ? 'opacity-40 hover:opacity-80' : 'hover:opacity-90'
-            )}
-          >
-            <Avatar name={p.full_name || p.email} src={p.avatar_url} size="xs" />
-          </button>
-        ))}
-      </div>
-
-      <span className="w-px h-5 bg-white/10" />
-
-      {/* Priorities */}
-      <div className="flex items-center gap-1">
-        {PRIORITIES.map(p => (
-          <button
-            key={p.value}
-            onClick={() => setFilters(f => ({ ...f, priority: f.priority === p.value ? null : p.value }))}
-            className={cn(
-              'h-6 px-2 inline-flex items-center gap-1 rounded-full text-[10px] uppercase tracking-wide border',
-              filters.priority === p.value
-                ? 'bg-white/10 text-zinc-100 border-white/20'
-                : 'bg-white/[0.04] text-zinc-400 border-white/10 hover:text-zinc-200'
-            )}
-          >
-            <span className={cn('w-1.5 h-1.5 rounded-full', p.color)} />
-            {p.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Labels */}
-      {labels.length > 0 && (
-        <>
-          <span className="w-px h-5 bg-white/10" />
-          <div className="flex items-center gap-1 flex-wrap">
-            {labels.map(l => (
-              <button
-                key={l.id}
-                onClick={() => setFilters(f => ({ ...f, label: f.label === l.id ? null : l.id }))}
-                className={cn(
-                  'h-6 px-2 rounded-full text-[10px] uppercase tracking-wide border transition-colors',
-                  filters.label === l.id ? 'border-white/25' : 'opacity-50 hover:opacity-100 border-white/10'
-                )}
-                style={filters.label === l.id ? { background: l.color + '22', color: l.color, borderColor: l.color + '55' } : {}}
-              >
-                {l.name}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-
-      {has && (
-        <button onClick={clear} className="ml-auto text-xs text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1">
-          <X className="w-3 h-3" /> Clear
-        </button>
-      )}
+      {(n > 0 || f.q) && <Button size="sm" variant="ghost" onClick={() => onChange(NO_FILTER)}>Show all</Button>}
     </div>
   )
 }

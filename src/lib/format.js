@@ -33,7 +33,7 @@ export function formatLKRCompact(value) {
   const n = Number(value ?? 0)
   if (!Number.isFinite(n)) return 'LKR 0'
   const abs = Math.abs(n)
-  const sign = n < 0 ? '-' : ''
+  const sign = n < 0 ? '−' : ''
   if (abs >= 1_000_000_000) return `${sign}LKR ${(abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`
   if (abs >= 1_000_000)     return `${sign}LKR ${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (abs >= 1_000)         return `${sign}LKR ${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}K`
@@ -41,26 +41,26 @@ export function formatLKRCompact(value) {
 }
 
 /**
- * Format a date as "06 May 2026". Accepts ISO string, Date, or null.
+ * Format a date as "6 May 2026". Accepts ISO string, Date, or null.
  */
 export function formatDate(value) {
   if (!value) return '—'
   try {
     const d = typeof value === 'string' ? parseISO(value) : value
-    return format(d, 'dd MMM yyyy')
+    return format(d, 'd MMM yyyy')
   } catch {
     return '—'
   }
 }
 
 /**
- * Format a timestamp as "06 May 2026, 14:32".
+ * Format a timestamp as "6 May 2026, 14:32".
  */
 export function formatDateTime(value) {
   if (!value) return '—'
   try {
     const d = typeof value === 'string' ? parseISO(value) : value
-    return format(d, 'dd MMM yyyy, HH:mm')
+    return format(d, 'd MMM yyyy, HH:mm')
   } catch {
     return '—'
   }
@@ -94,4 +94,24 @@ export function initials(name) {
 export function truncate(text, max = 80) {
   if (!text) return ''
   return text.length > max ? text.slice(0, max - 1) + '…' : text
+}
+
+/** "1 invoice", "3 invoices". */
+export const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-LK')} ${n === 1 ? one : many}`
+
+/** Joins the parts that exist: list(['Kandy', null, '077…']) => "Kandy, 077…". */
+export const list = (parts, sep = ', ') => parts.filter(Boolean).join(sep)
+
+/** 245760 => "240 KB" */
+export function formatBytes(n) {
+  if (!n) return '0 KB'
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`
+  return `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`
+}
+
+/** "3 Aug 2026 to 9 Nov 2026", "from 3 Aug 2026", "until 9 Nov 2026" or null */
+export function formatSpan(start, end) {
+  const day = d => formatDate(d).replaceAll(' ', '\u00a0') // a date never breaks over two lines
+  if (start && end) return `${day(start)} to ${day(end)}`
+  return start ? `from ${day(start)}` : end ? `until ${day(end)}` : null
 }

@@ -1,118 +1,71 @@
-import { useEffect, useState } from 'react'
-import { TrendingUp, TrendingDown, BarChart3, LineChart as LineIcon, Wallet, Users } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import PageHeader from '@/components/layout/PageHeader'
-import Card from '@/components/ui/Card'
-import StatCard from '@/components/ui/StatCard'
-import Spinner from '@/components/ui/Spinner'
-import { useToast } from '@/context/ToastContext'
-import { formatLKRCompact } from '@/lib/format'
-import { monthlyRevenueExpenses, projectProfitability, topCustomers, cashFlow } from '../api'
-import RevenueVsExpensesChart from '../components/RevenueVsExpensesChart'
-import CashFlowChart from '../components/CashFlowChart'
-import TopCustomersChart from '../components/TopCustomersChart'
-import ProjectProfitabilityTable from '../components/ProjectProfitabilityTable'
+import { Section } from '@/components/ui/Card'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import Money from '@/components/ui/Money'
+import ShareBars from '@/components/ui/ShareBars'
+import Stats from '@/components/ui/Stats'
+import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
+import { useLoad } from '@/hooks/useLoad'
+import { useTitle } from '@/hooks/usePage'
+import { formatMonth } from '@/lib/format'
+import { listProjects } from '@/features/projects/api'
+import { ProjectStatus } from '@/features/projects/components/ProjectStatusBadge'
+import { byCustomer, byProject, lastMonths, loadLedger } from '../ledger'
+import MoneyChart from '../components/MoneyChart'
 
-export default function InsightsPage() {
-  const toast = useToast()
-  const [series, setSeries] = useState([])
-  const [profitability, setProfitability] = useState([])
-  const [customers, setCustomers] = useState([])
-  const [flow, setFlow] = useState([])
-  const [loading, setLoading] = useState(true)
+const label = key => formatMonth(Number(key.slice(0, 4)), Number(key.slice(5))).split(' ')[0]
 
-  useEffect(() => { document.title = 'Insights · WEDDZ PM'; load() }, [])
-
-  async function load() {
-    setLoading(true)
-    try {
-      const [rev, prof, cust, cf] = await Promise.all([
-        monthlyRevenueExpenses(12),
-        projectProfitability(),
-        topCustomers(5),
-        cashFlow(12)
-      ])
-      setSeries(rev); setProfitability(prof); setCustomers(cust); setFlow(cf)
-    } catch (err) {
-      toast.error(err.message || 'Failed to load insights')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const totalRevenue  = series.reduce((s, r) => s + r.revenue, 0)
-  const totalExpenses = series.reduce((s, r) => s + r.expenses, 0)
-  const net = totalRevenue - totalExpenses
-  const lastMonthRev  = series.at(-1)?.revenue ?? 0
-  const prevMonthRev  = series.at(-2)?.revenue ?? 0
-  const trend = prevMonthRev === 0 ? 0 : ((lastMonthRev - prevMonthRev) / prevMonthRev) * 100
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Insights"
-        description="Revenue, profitability, and cash flow over the last 12 months."
-      />
-
-      {loading ? (
-        <div className="flex justify-center py-20"><Spinner size="lg" /></div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <StatCard icon={Wallet} tone="emerald" label="Revenue (12mo)" value={formatLKRCompact(totalRevenue)} />
-            <StatCard icon={Wallet} tone="rose"    label="Expenses (12mo)" value={formatLKRCompact(totalExpenses)} />
-            <StatCard
-              icon={net >= 0 ? TrendingUp : TrendingDown}
-              tone={net >= 0 ? 'indigo' : 'rose'}
-              label="Net"
-              value={formatLKRCompact(net)}
-            />
-            <StatCard
-              icon={trend >= 0 ? TrendingUp : TrendingDown}
-              tone={trend >= 0 ? 'emerald' : 'amber'}
-              label="MoM Revenue Trend"
-              value={`${trend >= 0 ? '+' : ''}${trend.toFixed(1)}%`}
-              hint={prevMonthRev === 0 ? 'No prior data' : 'Vs last month'}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <Card className="lg:col-span-2">
-              <ChartHeader icon={BarChart3} title="Revenue vs Expenses" subtitle="Last 12 months" />
-              <RevenueVsExpensesChart data={series} />
-            </Card>
-            <Card>
-              <ChartHeader icon={Users} title="Top customers" subtitle="By total revenue" />
-              <TopCustomersChart data={customers} />
-            </Card>
-          </div>
-
-          <Card>
-            <ChartHeader icon={LineIcon} title="Cash flow" subtitle="Running net balance" />
-            <CashFlowChart data={flow} />
-          </Card>
-
-          <Card padded={false}>
-            <div className="px-5 py-3.5 border-b border-white/10">
-              <ChartHeader icon={BarChart3} title="Project profitability" subtitle="Revenue minus expenses per project" inline />
-            </div>
-            <ProjectProfitabilityTable rows={profitability} />
-          </Card>
-        </>
-      )}
-    </div>
-  )
+/** Two finished months against each other. A month that is still running would always look like a fall. */
+function change(now, before) {
+  if (!before.in) return `${label(before.key)} had none`
+  const p = Math.round((now.in - before.in) / before.in * 100)
+  return p === 0 ? `the same as ${label(before.key)}` : `${Math.abs(p).toLocaleString('en-LK')}% ${p > 0 ? 'more' : 'less'} than ${label(before.key)}`
 }
 
-function ChartHeader({ icon: Icon, title, subtitle, inline }) {
+export default function InsightsPage() {
+  const { data, error, loading, reload } = useLoad('insights', async () => { const [ledger, projects] = await Promise.all([loadLedger(), listProjects()]); return { ledger, projects } })
+  useTitle('Insights')
+  if (error && !data) return <LoadError error={error} onRetry={reload} what="the insights" />
+
+  const months = data && lastMonths(data.ledger), sum = way => months?.reduce((s, m) => s + m[way], 0)
+  const full = months?.at(-2), before = months?.at(-3)
+  const customers = data ? byCustomer(data.ledger) : [], projects = data ? byProject(data.ledger, data.projects).filter(p => p.in || p.out) : []
   return (
-    <div className={`flex items-center gap-3 ${inline ? '' : 'mb-4'}`}>
-      <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
-        <Icon className="w-4 h-4" />
-      </span>
-      <div>
-        <div className="text-sm font-semibold text-zinc-100">{title}</div>
-        <div className="text-xs text-zinc-500">{subtitle}</div>
-      </div>
-    </div>
+    <>
+      <PageHeader title="Insights" description="The last twelve months, this one included." />
+      <Stats loading={loading} items={[
+        { label: 'Money in', value: <Money value={sum('in')} />, note: 'paid invoices' },
+        { label: 'Money out', value: <Money value={sum('out')} />, note: 'expenses and salaries' },
+        { label: 'In minus out', value: <Money value={months && sum('in') - sum('out')} />, tone: months && sum('in') < sum('out') ? 'bad' : undefined, note: 'over twelve months' },
+        { label: full ? `Money in, ${label(full.key)}` : 'Money in, last month', value: <Money value={full?.in} />, note: full && change(full, before) }
+      ]} />
+      {data && !data.ledger.entries.length ? <EmptyState title="Nothing to show yet" description="Once an invoice is paid or an expense is added, the picture draws itself." /> : <>
+        <Section id="months" title="Month by month" className="mt-8">{loading ? <span className="bone h-[368px] w-full" /> : <MoneyChart months={months} />}</Section>
+        <div className="mt-9 grid gap-x-10 gap-y-9 xl:grid-cols-[minmax(0,1fr)_300px]">
+          <Section id="projects" title="Projects" note="since each one started">
+            {loading ? <TableBones cols={4} rows={5} /> : !projects.length ? <EmptyState title="No project has money in or out yet" className="py-8" /> : (
+              <Table label="Money by project">
+                <THead><TH>Project</TH><TH>Status</TH><TH align="right">In</TH><TH align="right">Out</TH><TH align="right">In minus out (LKR)</TH></THead>
+                <TBody>
+                  {projects.map(p => (
+                    <TR key={p.id} to={`/projects/${p.slug}`}>
+                      <TD at="title"><Link to={`/projects/${p.slug}`} className="font-medium">{p.name}</Link><div className="text-sm text-soft">{p.customer ? p.customer.company || p.customer.name : 'Our own'}</div></TD>
+                      <TD at="hide"><ProjectStatus status={p.status} /></TD>
+                      <TD align="right"><span className="sm:hidden">in </span><Money value={p.in} /></TD>
+                      <TD align="right"><span className="sm:hidden">out </span><Money value={p.out} /></TD>
+                      <TD at="value" align="right" className={p.left < 0 ? 'text-bad' : undefined}><Money value={p.left} /></TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+          </Section>
+          <Section id="customers" title="Who paid the most" note="since the start">
+            {loading ? <TableBones cols={2} rows={5} /> : customers.length ? <ShareBars rows={customers.slice(0, 5)} /> : <p className="py-4 text-soft">No invoice is paid yet.</p>}
+          </Section>
+        </div>
+      </>}
+    </>
   )
 }

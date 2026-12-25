@@ -1,115 +1,74 @@
-import { useEffect, useState } from 'react'
-import Modal from '@/components/ui/Modal'
-import Button from '@/components/ui/Button'
+import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
+import Money from '@/components/ui/Money'
 import Select from '@/components/ui/Select'
 import Textarea from '@/components/ui/Textarea'
+import { useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
 import { formatDate } from '@/lib/format'
-import { recordPayment, getDocument } from '../api'
-import { formatRs } from '../lib/money'
-import { invoicePaid, replacementChain, splitPaid } from '../lib/stock'
+import { today } from '@/lib/dates'
+import { cn } from '@/lib/cn'
+import { getDocument, recordPayment } from '../api'
+import { invoiceBalance, replacementChain, splitPaid } from '../lib/stock'
 import { regenerateDocument, saveBytes } from '../docs'
 import { useInventory } from '../pages/InventoryLayout'
 
-const today = () => new Date().toISOString().slice(0, 10)
-
-export default function RecordPaymentModal({ open, onClose, invoice, invoices, payments, onSaved }) {
+/** Takes money in on an invoice: makes the receipt, and Cashflow counts it by itself. */
+export default function RecordPaymentModal({ invoice: inv, onClose, invoices, payments, onSaved }) {
   const toast = useToast()
   const { clients, locations } = useInventory()
-  const [f, setF] = useState({})
   const [more, setMore] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }))
-
-  const chain = invoice ? replacementChain(invoice.id, invoices) : new Set()
-  const prior = payments.filter(p => chain.has(p.invoice_id) && p.cheque_status !== 'bounced')
-  const balance = invoice ? Math.round((Number(invoice.total) - invoicePaid(invoice.id, invoices, payments)) * 100) / 100 : 0
-  const split = invoice ? splitPaid(invoice, prior) : null
-
-  useEffect(() => {
-    if (open && invoice) {
-      setF({ paidOn: today(), receiptDate: '', amount: String(balance), method: '', chequeNo: '', softwareAmount: '', hardwareAmount: '',
-        title: '', paymentDetail: '', invoiceDetail: '', thanksTitle: '', thanksBody: '', footnoteExtra: '' })
-      setMore(false)
-    }
-  }, [open, invoice?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!invoice) return null
-  const amount = Number(f.amount)
-  const sw = f.softwareAmount === '' ? null : Number(f.softwareAmount)
-  const hw = f.hardwareAmount === '' ? null : Number(f.hardwareAmount)
-  const problem = !(amount > 0) ? 'Enter the amount received'
-    : amount > balance ? `That is more than the balance due (${formatRs(balance)})`
-    : (sw ?? 0) + (hw ?? 0) > amount ? 'The software/hardware split is more than the amount' : null
-
-  async function submit() {
-    if (problem) return
-    setBusy(true)
-    try {
-      const meta = Object.fromEntries(Object.entries({
-        payment_detail: f.paymentDetail, invoice_detail: f.invoiceDetail, thanks_title: f.thanksTitle,
-        thanks_body: f.thanksBody, footnote_extra: f.footnoteExtra
-      }).map(([k, v]) => [k, v?.trim()]).filter(([, v]) => v))
-      const receiptId = await recordPayment({
-        invoiceId: invoice.id, paidOn: f.paidOn, amount, method: f.method || null, chequeNo: f.method === 'cheque' ? f.chequeNo : null,
-        softwareAmount: sw, hardwareAmount: hw, receiptDate: f.receiptDate || f.paidOn, title: f.title?.trim() || null, meta
-      })
-      const receipt = await getDocument(receiptId)
-      try {
-        const { bytes } = await regenerateDocument(receipt, { clients, locations })
-        saveBytes(bytes, `${receipt.doc_no}.pdf`)
-        toast.success(`${receipt.doc_no} issued — PDF downloaded`)
-      } catch (err) { toast.error(`${receipt.doc_no} issued, but the PDF failed: ${err.message}`) }
-      onSaved?.(); onClose()
-    } catch (err) { toast.error(err.message || 'Could not record the payment') } finally { setBusy(false) }
-  }
-
+  const chain = inv ? replacementChain(inv.id, invoices) : new Set(), before = payments.filter(p => chain.has(p.invoice_id) && p.cheque_status !== 'bounced')
+  const balance = inv ? invoiceBalance(inv, invoices, payments) : 0, split = inv && splitPaid(inv, before), both = Number(inv?.software_total) > 0 && Number(inv?.hardware_total) > 0
+  const f = useForm(!!inv, () => ({ day: today(), amount: String(balance), method: '', cheque: '', software: '', hardware: '', receipt_day: '', title: '', payment_detail: '', invoice_detail: '', thanks_title: '', thanks_body: '', footnote_extra: '' }))
+  const v = f.form, cash = Number(v.amount) || 0
+  const save = () => f.submit(
+    v => ({
+      amount: !(cash > 0) ? 'How much came in?' : cash > balance && 'This is more than what is still to be paid.', day: !v.day && 'Which day?', method: !v.method && 'How was it paid?',
+      software: Number(v.software || 0) + Number(v.hardware || 0) > cash && 'The two parts are more than the amount.'
+    }),
+    async v => {
+      const meta = Object.fromEntries(['payment_detail', 'invoice_detail', 'thanks_title', 'thanks_body', 'footnote_extra'].map(k => [k, v[k].trim()]).filter(([, t]) => t))
+      const receipt = await getDocument(await recordPayment({
+        invoiceId: inv.id, paidOn: v.day, amount: cash, method: v.method === 'other' ? null : v.method, chequeNo: v.method === 'cheque' ? v.cheque.trim() || null : null,
+        softwareAmount: v.software === '' ? null : Number(v.software), hardwareAmount: v.hardware === '' ? null : Number(v.hardware), receiptDate: v.receipt_day || v.day, title: v.title.trim() || null, meta
+      }))
+      try { saveBytes((await regenerateDocument(receipt, { clients, locations })).bytes, `${receipt.doc_no}.pdf`); toast.success(`${receipt.doc_no} is made. The PDF is in your downloads.`) }
+      catch { toast.error(`${receipt.doc_no} is made, but its PDF is not. Get it later under Documents.`) }
+      await onSaved?.()
+      onClose()
+    }, 'The payment was not recorded.')
   return (
-    <Modal open={open} onClose={onClose} width="lg" title={`Record payment — ${invoice.doc_no}`}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={submit} loading={busy} disabled={!!problem}>Record & issue receipt</Button></>}>
-      <div className="space-y-4">
-        <div className="rounded-xl border border-white/10 p-3 text-sm space-y-1">
-          <div className="flex justify-between"><span className="text-zinc-400">Invoice total</span><span className="tabular-nums">{formatRs(invoice.total)}</span></div>
-          {prior.map(p => (
-            <div key={p.id} className="flex justify-between text-zinc-400">
-              <span>{formatDate(p.paid_on)} · {p.receipt?.doc_no}{p.cheque_status === 'pending' ? ' · cheque pending' : ''}</span>
-              <span className="tabular-nums">– {formatRs(p.amount)}</span>
-            </div>
-          ))}
-          <div className="flex justify-between font-semibold border-t border-white/10 pt-1"><span>Balance due</span><span className="tabular-nums">{formatRs(balance)}</span></div>
-          {split && Number(invoice.software_total) > 0 && Number(invoice.hardware_total) > 0 && (
-            <div className="text-xs text-zinc-500">Software balance {formatRs(split.softwareBalance)} · Hardware balance {formatRs(split.hardwareBalance)}</div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <Input label="Received on" type="date" value={f.paidOn ?? ''} onChange={e => set('paidOn', e.target.value)} />
-          <Input label="Amount (Rs.)" type="number" min="0" step="0.01" value={f.amount ?? ''} onChange={e => set('amount', e.target.value)} />
-          <Select label="Method" value={f.method ?? ''} onChange={e => set('method', e.target.value)}
-            options={[{ value: '', label: 'Not recorded' }, { value: 'cash', label: 'Cash' }, { value: 'bank_transfer', label: 'Bank transfer' }, { value: 'cheque', label: 'Cheque' }]} />
-          {f.method === 'cheque' && <Input label="Cheque no. (optional)" value={f.chequeNo ?? ''} onChange={e => set('chequeNo', e.target.value)} />}
-          <Input label="Towards software (optional)" type="number" min="0" value={f.softwareAmount ?? ''} onChange={e => set('softwareAmount', e.target.value)} hint="Blank = software first" />
-          <Input label="Towards hardware (optional)" type="number" min="0" value={f.hardwareAmount ?? ''} onChange={e => set('hardwareAmount', e.target.value)} />
-        </div>
-        {f.method === 'cheque' && <p className="text-xs text-zinc-500">The receipt prints “Subject to realisation” until you mark the cheque cleared.</p>}
-
-        <button type="button" className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => setMore(m => !m)}>{more ? 'Hide' : 'Show'} receipt wording</button>
-        {more && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Input label="Receipt date" type="date" value={f.receiptDate ?? ''} onChange={e => set('receiptDate', e.target.value)} hint="Defaults to the payment date" />
-              <Input label="Heading" value={f.title ?? ''} onChange={e => set('title', e.target.value)} placeholder="Defaults to the project name" />
-            </div>
-            <Input label="Payment detail line" value={f.paymentDetail ?? ''} onChange={e => set('paymentDetail', e.target.value)} />
-            <Input label="Invoice total detail" value={f.invoiceDetail ?? ''} onChange={e => set('invoiceDetail', e.target.value)} placeholder="e.g. Advance Rs. 760,000.00 + POS hardware Rs. 419,300.00" />
-            <Input label="Thank-you heading" value={f.thanksTitle ?? ''} onChange={e => set('thanksTitle', e.target.value)} />
-            <Textarea label="Thank-you text" rows={2} value={f.thanksBody ?? ''} onChange={e => set('thanksBody', e.target.value)} />
-            <Textarea label="Extra footnote" rows={2} value={f.footnoteExtra ?? ''} onChange={e => set('footnoteExtra', e.target.value)} />
-          </div>
-        )}
-        {problem && f.amount !== '' && <p className="text-sm text-rose-300">{problem}</p>}
+    <FormModal open={!!inv} onClose={onClose} form={f} onSubmit={save} title={`Payment for ${inv?.doc_no}`} submitLabel="Record and make receipt" width="lg">
+      <dl className="space-y-1.5 rounded bg-side px-4 py-3">
+        <div className="flex justify-between"><dt>Invoice</dt><dd><Money value={inv?.total} /></dd></div>
+        {before.map(p => <div key={p.id} className="flex justify-between text-soft"><dt>{formatDate(p.paid_on)}, <span className="num">{p.receipt?.doc_no}</span>{p.cheque_status === 'pending' && ', cheque not cleared'}</dt><dd><Money value={-p.amount} /></dd></div>)}
+        <div className="flex justify-between border-t border-ink pt-1.5 font-semibold"><dt>Still to be paid</dt><dd><Money value={balance} /></dd></div>
+      </dl>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Amount" type="number" min={0} step="0.01" prefix="LKR" {...f.field('amount')} hint={cash > 0 && cash < balance ? <>Then <Money value={balance - cash} /> are left.</> : undefined} />
+        <Input label="Received on" type="date" required max={today()} {...f.field('day')} />
+        <Select label="Paid by" placeholder="Choose" options={[{ value: 'bank_transfer', label: 'Bank transfer' }, { value: 'cheque', label: 'Cheque' }, { value: 'cash', label: 'Cash' }, { value: 'other', label: 'Do not write it down' }]} {...f.field('method')} />
+        {v.method === 'cheque' && <Input label="Cheque number" optional hint="The receipt says “Subject to realisation” until you mark the cheque as cleared." {...f.field('cheque')} />}
       </div>
-    </Modal>
+      <button type="button" aria-expanded={more} onClick={() => setMore(m => !m)} className="btn -ml-2 h-8 px-2 text-link hover:bg-accent-soft">More for the receipt<ChevronDown className={cn('h-4 w-4 transition-transform duration-200 motion-reduce:transition-none', more && 'rotate-180')} aria-hidden="true" /></button>
+      {more && <div className="space-y-4">
+        {both && <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Of it for software" optional type="number" min={0} step="0.01" hint={<>Still open: <Money value={split.softwareBalance} />. Empty: software first.</>} {...f.field('software')} />
+          <Input label="Of it for hardware" optional type="number" min={0} step="0.01" hint={<>Still open: <Money value={split.hardwareBalance} /></>} {...f.field('hardware')} />
+        </div>}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Date on the receipt" optional type="date" hint="Empty: the day it was received." {...f.field('receipt_day')} />
+          <Input label="Heading" optional hint="Empty: the name of the project." {...f.field('title')} />
+          <Input label="Line under the payment" optional {...f.field('payment_detail')} />
+          <Input label="Line under the invoice total" optional {...f.field('invoice_detail')} />
+        </div>
+        <Input label="Thank-you heading" optional {...f.field('thanks_title')} />
+        <Textarea label="Thank-you text" optional rows={2} {...f.field('thanks_body')} />
+        <Textarea label="Extra footnote" optional rows={2} {...f.field('footnote_extra')} />
+      </div>}
+    </FormModal>
   )
 }

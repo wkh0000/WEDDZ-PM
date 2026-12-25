@@ -1,158 +1,65 @@
 import { supabase } from '@/lib/supabase'
+import { fetchAll } from '@/lib/fetchAll'
+import { dayOf, fromIso, today } from '@/lib/dates'
 
-export async function listInvoices(options = {}) {
-  let q = supabase
-    .from('invoices')
-    .select('id, invoice_no, status, total, issue_date, due_date, paid_at, customer:customers(id,slug,name,company), project:projects(id,slug,name)')
-    .order('created_at', { ascending: false })
-  if (options.status) q = q.eq('status', options.status)
-  const { data, error } = await q
-  if (error) throw error
-  return data
+const ok = ({ data, error }) => { if (error) throw error; return data }
+const FULL = '*, customer:customers(id,slug,name,company,email,phone,address), project:projects(id,slug,name)'
+
+export const listInvoices = () => fetchAll(() => supabase
+  .from('invoices')
+  .select('id, invoice_no, status, total, issue_date, due_date, paid_at, customer:customers(id,slug,name,company), project:projects(id,slug,name)')
+  .order('created_at', { ascending: false }).order('id'))
+
+export const getInvoice = async id => ok(await supabase.from('invoices').select(FULL).eq('id', id).maybeSingle())
+/** Invoice numbers are unique and safe in an address, so pages are found by them. Null when there is none. */
+export const getInvoiceByNumber = async no => ok(await supabase.from('invoices').select(FULL).eq('invoice_no', no).maybeSingle())
+export const listInvoiceItems = async id => ok(await supabase.from('invoice_items').select('*').eq('invoice_id', id).order('position'))
+
+/** The Inventory document an invoice comes from: an open balance (INVOICE) or a payment (RECEIPT). Usually none. */
+export async function getStockDocument(invoiceId) {
+  const list = ok(await supabase.from('inv_documents').select('id,doc_no,type').eq('pm_invoice_id', invoiceId).order('seq', { ascending: false }).limit(1))
+  return list[0] ?? null
 }
 
-export async function getInvoice(id) {
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('*, customer:customers(id,slug,name,company,email,phone,address), project:projects(id,slug,name)')
-    .eq('id', id)
-    .single()
-  if (error) throw error
-  return data
-}
-
-/**
- * Lookup by invoice_no (e.g. 'INV-LMS-ADV-001'). Invoice numbers are
- * already URL-safe and unique, so they double as the slug for routes.
- */
-export async function getInvoiceByNumber(invoiceNo) {
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('*, customer:customers(id,slug,name,company,email,phone,address), project:projects(id,slug,name)')
-    .eq('invoice_no', invoiceNo)
-    .single()
-  if (error) throw error
-  return data
-}
-
-export async function listInvoiceItems(invoiceId) {
-  const { data, error } = await supabase
-    .from('invoice_items')
-    .select('*')
-    .eq('invoice_id', invoiceId)
-    .order('position', { ascending: true })
-  if (error) throw error
-  return data
-}
-
-export async function nextInvoiceNumber() {
-  const { data, error } = await supabase.rpc('next_invoice_number')
-  if (error) throw error
-  return data
-}
+/** Uses up a number, so ask only when an invoice is really being saved. */
+export const nextInvoiceNumber = async () => ok(await supabase.rpc('next_invoice_number'))
 
 /**
- * Keep `paid_at` consistent with `status` on every write — the form
- * doesn't set paid_at itself, so without this an invoice created with
- * status='paid' would have paid_at=null and silently disappear from
- * the cashflow ledger (which keys cash-in off paid_at). When status is
- * paid we stamp now() if it's missing, and clear it when status moves
- * away from paid.
+ * The moment an invoice counts as paid, from the day somebody chose. Cashflow and the reports go by it,
+ * so a paid invoice always has one. A day that did not change keeps its exact time.
  */
-function normalizePaidAt(invoice, existing = {}) {
-  const out = { ...invoice }
-  if ('status' in out) {
-    if (out.status === 'paid') {
-      if (!out.paid_at && !existing.paid_at) out.paid_at = new Date().toISOString()
-    } else {
-      out.paid_at = null
-    }
-  }
-  return out
+export function paidAt(day, before) {
+  if (before && dayOf(before) === day) return before
+  return day === today() ? new Date().toISOString() : fromIso(day).toISOString()
 }
+
+const lines = (invoice_id, items) => items.map((i, position) => ({
+  invoice_id, position, description: i.description, quantity: Number(i.quantity), unit_price: Number(i.unit_price), amount: Number(i.amount)
+}))
 
 export async function createInvoice({ invoice, items }) {
   const { data: { user } } = await supabase.auth.getUser()
-  const payload = normalizePaidAt(invoice)
-  const { data: created, error } = await supabase
-    .from('invoices')
-    .insert({ ...payload, created_by: user?.id })
-    .select()
-    .single()
-  if (error) throw error
-  if (items?.length) {
-    const rows = items.map((it, i) => ({
-      invoice_id: created.id,
-      description: it.description,
-      quantity: Number(it.quantity ?? 1),
-      unit_price: Number(it.unit_price ?? 0),
-      amount: Number(it.amount ?? 0),
-      position: i
-    }))
-    const { error: itemsErr } = await supabase.from('invoice_items').insert(rows)
-    if (itemsErr) throw itemsErr
-  }
+  const created = ok(await supabase.from('invoices').insert({ ...invoice, created_by: user?.id }).select().single())
+  const { error } = await supabase.from('invoice_items').insert(lines(created.id, items))
+  if (error) { await supabase.from('invoices').delete().eq('id', created.id); throw error } // never an invoice without its lines
   return created
 }
 
+/** The new lines go in before the old ones go out: a dropped connection can never leave an invoice without lines. */
 export async function updateInvoice({ id, invoice, items }) {
-  // Pull existing paid_at so we don't overwrite a real timestamp when
-  // editing an already-paid invoice.
-  const { data: existing } = await supabase
-    .from('invoices').select('paid_at,status').eq('id', id).maybeSingle()
-  const payload = normalizePaidAt(invoice, existing ?? {})
-  const { data: updated, error } = await supabase
-    .from('invoices')
-    .update(payload)
-    .eq('id', id)
-    .select()
-    .single()
-  if (error) throw error
-  if (items) {
-    // simple replace: delete all then insert
-    await supabase.from('invoice_items').delete().eq('invoice_id', id)
-    if (items.length) {
-      const rows = items.map((it, i) => ({
-        invoice_id: id,
-        description: it.description,
-        quantity: Number(it.quantity ?? 1),
-        unit_price: Number(it.unit_price ?? 0),
-        amount: Number(it.amount ?? 0),
-        position: i
-      }))
-      const { error: itemsErr } = await supabase.from('invoice_items').insert(rows)
-      if (itemsErr) throw itemsErr
-    }
+  const old = ok(await supabase.from('invoice_items').select('id').eq('invoice_id', id)).map(r => r.id)
+  const fresh = ok(await supabase.from('invoice_items').insert(lines(id, items)).select('id')).map(r => r.id)
+  try {
+    const saved = ok(await supabase.from('invoices').update(invoice).eq('id', id).select().single())
+    if (old.length) ok(await supabase.from('invoice_items').delete().in('id', old))
+    return saved
+  } catch (err) {
+    await supabase.from('invoice_items').delete().in('id', fresh)
+    throw err
   }
-  return updated
 }
 
-export async function deleteInvoice(id) {
-  const { error } = await supabase.from('invoices').delete().eq('id', id)
-  if (error) throw error
-}
+export const deleteInvoice = async id => ok(await supabase.from('invoices').delete().eq('id', id))
 
-export async function markInvoicePaid(id) {
-  const { data, error } = await supabase
-    .from('invoices')
-    .update({ status: 'paid', paid_at: new Date().toISOString() })
-    .eq('id', id)
-    .select()
-    .single()
-  if (error) throw error
-  return data
-}
-
-export async function setInvoiceStatus(id, status) {
-  const updates = { status }
-  if (status === 'paid') updates.paid_at = new Date().toISOString()
-  if (status !== 'paid') updates.paid_at = null
-  const { data, error } = await supabase
-    .from('invoices')
-    .update(updates)
-    .eq('id', id)
-    .select()
-    .single()
-  if (error) throw error
-  return data
-}
+export const setInvoiceStatus = async (id, status, day = today()) =>
+  ok(await supabase.from('invoices').update({ status, paid_at: status === 'paid' ? paidAt(day) : null }).eq('id', id).select().single())

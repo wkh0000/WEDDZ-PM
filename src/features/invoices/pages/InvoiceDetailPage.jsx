@@ -1,200 +1,130 @@
 import { useEffect, useState } from 'react'
-import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Pencil, Trash2, Printer, CheckCircle2, FileText } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Check, Copy, Download, Pencil, Printer, Send, Trash2, Undo2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
-import Card from '@/components/ui/Card'
+import NotFoundPage from '@/components/NotFoundPage'
 import Button from '@/components/ui/Button'
-import Spinner from '@/components/ui/Spinner'
-import EmptyState from '@/components/ui/EmptyState'
-import ConfirmDialog from '@/components/ui/ConfirmDialog'
-import { useDisclosure } from '@/hooks/useDisclosure'
+import DetailStrip from '@/components/ui/DetailStrip'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import { LoadError } from '@/components/ui/EmptyState'
+import Money from '@/components/ui/Money'
+import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
 import { useToast } from '@/context/ToastContext'
-import { formatDate, formatDateTime, formatLKR } from '@/lib/format'
+import { useLoad } from '@/hooks/useLoad'
+import { useTitle } from '@/hooks/usePage'
+import { formatDate, list } from '@/lib/format'
+import { dayOf } from '@/lib/dates'
 import { isUuid } from '@/lib/slug'
-import { getInvoice, getInvoiceByNumber, listInvoiceItems, deleteInvoice, markInvoicePaid } from '../api'
-import { invoiceStatusBadge } from '../components/InvoiceStatusBadge'
+import { say } from '@/lib/errors'
+import { getInvoice, getInvoiceByNumber, getStockDocument, listInvoiceItems, setInvoiceStatus } from '../api'
+import { DeleteInvoiceDialog, MarkPaidDialog } from '../components/InvoiceDialogs'
 import InvoiceFormModal from '../components/InvoiceFormModal'
+import { InvoiceStatus, invoiceState } from '../components/InvoiceStatusBadge'
+import { downloadInvoicePdf } from '../lib/invoicePdf'
+
+export async function loadInvoice(no) {
+  const invoice = isUuid(no) ? await getInvoice(no) : await getInvoiceByNumber(no)
+  if (!invoice) return { invoice: null }
+  const [items, stock] = await Promise.all([listInvoiceItems(invoice.id), getStockDocument(invoice.id).catch(() => null)])
+  return { invoice, items, stock }
+}
 
 export default function InvoiceDetailPage() {
   const { invoiceNo } = useParams()
-  const navigate = useNavigate()
-  const toast = useToast()
-  const editDisc = useDisclosure()
-  const confirmDisc = useDisclosure()
-  const [invoice, setInvoice] = useState(null)
-  const [items, setItems] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const navigate = useNavigate(), toast = useToast()
+  const { data, error, loading, reload } = useLoad(`invoice:${invoiceNo}`, () => loadInvoice(invoiceNo))
+  const [form, setForm] = useState(null)
+  const [paying, setPaying] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [busy, setBusy] = useState('')
+  const i = data?.invoice, stock = data?.stock
+  useTitle(i?.invoice_no ?? 'Invoice')
+  useEffect(() => { if (i && i.invoice_no !== invoiceNo) navigate(`/invoices/${i.invoice_no}`, { replace: true }) }, [i, invoiceNo, navigate])
 
-  useEffect(() => { load() }, [invoiceNo])
-  useEffect(() => { document.title = `${invoice?.invoice_no ?? 'Invoice'} · WEDDZ PM` }, [invoice])
+  if (error && !data) return <LoadError error={error} onRetry={reload} what="this invoice" />
+  if (data && !i) return <NotFoundPage title={`There is no invoice ${invoiceNo}`} to="/invoices" label="See all invoices">Check the number. It may also have been deleted.</NotFoundPage>
 
-  async function load() {
-    setLoading(true)
-    try {
-      // Backwards-compat: if the URL param looks like a UUID, fall back
-      // to id-lookup and replace the URL with the canonical invoice_no.
-      let inv
-      if (isUuid(invoiceNo)) {
-        inv = await getInvoice(invoiceNo)
-        if (inv?.invoice_no) navigate(`/invoices/${inv.invoice_no}`, { replace: true })
-      } else {
-        inv = await getInvoiceByNumber(invoiceNo)
-      }
-      const its = await listInvoiceItems(inv.id)
-      setInvoice(inv); setItems(its)
-    } catch (err) {
-      toast.error(err.message || 'Failed to load invoice')
-    } finally {
-      setLoading(false)
-    }
+  async function setStatus(status, done) {
+    setBusy('status')
+    try { await setInvoiceStatus(i.id, status); toast.success(done); await reload() }
+    catch (err) { toast.error(say(err, 'The status was not changed.')) }
+    finally { setBusy('') }
   }
-
-  async function onMarkPaid() {
-    if (!invoice) return
-    try {
-      const updated = await markInvoicePaid(invoice.id)
-      setInvoice(prev => ({ ...prev, ...updated }))
-      toast.success('Marked as paid')
-    } catch (err) {
-      toast.error(err.message || 'Failed to mark paid')
-    }
+  async function pdf() {
+    setBusy('pdf')
+    try { if (!(await downloadInvoicePdf(data))) { toast.info('This invoice has Sinhala or Tamil letters. Press Print here and choose “Save as PDF”.'); navigate(`/invoices/${i.invoice_no}/print`) } }
+    catch (err) { toast.error(say(err, 'The PDF could not be made.')) }
+    finally { setBusy('') }
   }
-
-  async function onDelete() {
-    if (!invoice) return
-    setBusy(true)
-    try {
-      await deleteInvoice(invoice.id)
-      toast.success('Invoice removed')
-      navigate('/invoices')
-    } catch (err) {
-      toast.error(err.message || 'Failed to delete')
-      setBusy(false)
-    }
-  }
-
-  if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>
-  if (!invoice) {
-    return (
-      <EmptyState
-        icon={FileText}
-        title="Invoice not found"
-        description="This invoice may have been deleted."
-        action={<Link to="/invoices"><Button leftIcon={<ArrowLeft className="w-4 h-4" />}>Back to invoices</Button></Link>}
-      />
-    )
-  }
+  const state = i && invoiceState(i), c = i?.customer
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
-        breadcrumb={<Link to="/invoices" className="hover:text-zinc-300 inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Invoices</Link>}
-        title={invoice.invoice_no}
-        description={`Issued ${formatDate(invoice.issue_date)}${invoice.due_date ? ` · Due ${formatDate(invoice.due_date)}` : ''}`}
-        actions={
-          <>
-            {invoice.status !== 'paid' && (
-              <Button variant="success" leftIcon={<CheckCircle2 className="w-4 h-4" />} onClick={onMarkPaid}>Mark paid</Button>
-            )}
-            <Link to={`/invoices/${invoice.invoice_no}/print`}>
-              <Button variant="subtle" leftIcon={<Printer className="w-4 h-4" />}>Print</Button>
-            </Link>
-            <Button variant="subtle" leftIcon={<Pencil className="w-4 h-4" />} onClick={editDisc.onOpen}>Edit</Button>
-            <Button variant="danger" leftIcon={<Trash2 className="w-4 h-4" />} onClick={confirmDisc.onOpen}>Delete</Button>
-          </>
-        }
+        back={{ to: '/invoices', label: 'Invoices' }} title={i?.invoice_no} status={i && <InvoiceStatus invoice={i} />} loading={loading}
+        actions={i && <>
+          {!stock && state === 'draft' && <Button leftIcon={<Send className="h-4 w-4" />} loading={busy === 'status'} onClick={() => setStatus('sent', `${i.invoice_no} is marked as sent.`)}>Mark as sent</Button>}
+          {!stock && (state === 'sent' || state === 'overdue') && <Button leftIcon={<Check className="h-4 w-4" />} onClick={() => setPaying(i)}>Mark as paid</Button>}
+          <Button variant="subtle" leftIcon={<Download className="h-4 w-4" />} loading={busy === 'pdf'} onClick={pdf}>PDF</Button>
+          <Button variant="subtle" to={`/invoices/${i.invoice_no}/print`} leftIcon={<Printer className="h-4 w-4" />}>Print</Button>
+          <Button variant="subtle" leftIcon={<Pencil className="h-4 w-4" />} onClick={() => setForm({ invoice: i })}>Edit</Button>
+          <RowMenu items={[
+            !stock && state === 'draft' && { label: 'Mark as paid…', icon: Check, onClick: () => setPaying(i) },
+            !stock && i.status === 'paid' && { label: 'Not paid after all', icon: Undo2, onClick: () => setStatus('sent', `${i.invoice_no} is unpaid again.`) },
+            { label: 'Make a copy', icon: Copy, onClick: () => setForm({ start: { copyOf: i.id } }) },
+            { separator: true },
+            { label: 'Delete…', icon: Trash2, danger: true, onClick: () => setRemoving(i) }
+          ]} />
+        </>}
       />
+      {stock && (
+        <p className="mb-4 rounded bg-accent-soft px-4 py-2.5">
+          {stock.type === 'RECEIPT' ? 'This is the payment on receipt ' : 'This is what is still open on '}
+          <Link to={`/inventory/documents?q=${stock.doc_no}`} className="num rounded font-medium text-link underline underline-offset-4">{stock.doc_no}</Link>
+          {stock.type === 'RECEIPT' ? '. Inventory made it.' : '. Inventory keeps it up to date: record payments there, so that a receipt is made.'}
+        </p>
+      )}
+      <DetailStrip loading={loading} items={[
+        ['Bill to', c && <Link to={`/customers/${c.slug}`} className="text-link hover:underline">{c.company || c.name}</Link>],
+        ['Contact', c && <span className="font-normal">{list([c.company && c.name, c.phone, c.address], ', ') || c.email}</span>],
+        ['Date', formatDate(i?.issue_date)],
+        i?.status === 'paid' ? ['Paid on', formatDate(dayOf(i.paid_at))] : ['Pay by', <span key="due" className={state === 'overdue' ? 'text-bad' : undefined}>{formatDate(i?.due_date)}</span>],
+        ['Project', i?.project && <Link to={`/projects/${i.project.slug}`} className="text-link hover:underline">{i.project.name}</Link>]
+      ]} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs uppercase tracking-widest text-zinc-500">Bill to</div>
-              <div className="mt-1 text-zinc-100 font-medium">{invoice.customer?.company || invoice.customer?.name}</div>
-              {invoice.customer?.email && <div className="text-sm text-zinc-400">{invoice.customer.email}</div>}
-              {invoice.customer?.phone && <div className="text-sm text-zinc-400">{invoice.customer.phone}</div>}
-              {invoice.customer?.address && <div className="text-sm text-zinc-400 whitespace-pre-line">{invoice.customer.address}</div>}
-            </div>
-            <div className="text-right">
-              <div className="text-xs uppercase tracking-widest text-zinc-500">Status</div>
-              <div className="mt-1">{invoiceStatusBadge(invoice.status)}</div>
-              {invoice.paid_at && <div className="mt-2 text-xs text-zinc-500">Paid {formatDateTime(invoice.paid_at)}</div>}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-white/10 overflow-hidden mt-4">
-            {/* Horizontal scroll on narrow viewports — preserves the
-                4-col schema without stacking values weirdly. */}
-            <div className="overflow-x-auto">
-            <div className="min-w-[480px] grid grid-cols-12 gap-2 px-3 py-2 bg-white/[0.04] text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-              <div className="col-span-6">Description</div>
-              <div className="col-span-2 text-right">Qty</div>
-              <div className="col-span-2 text-right">Unit price</div>
-              <div className="col-span-2 text-right">Amount</div>
-            </div>
-            <div className="divide-y divide-white/5">
-              {items.map(it => (
-                <div key={it.id} className="min-w-[480px] grid grid-cols-12 gap-2 px-3 py-2.5 text-sm">
-                  <div className="col-span-6 text-zinc-100">{it.description}</div>
-                  <div className="col-span-2 text-right text-zinc-300 tabular-nums">{Number(it.quantity).toLocaleString()}</div>
-                  <div className="col-span-2 text-right text-zinc-300 tabular-nums">{formatLKR(it.unit_price)}</div>
-                  <div className="col-span-2 text-right text-zinc-100 tabular-nums">{formatLKR(it.amount)}</div>
-                </div>
+      <div className="mt-6">
+        {loading ? <TableBones cols={4} rows={3} /> : (
+          <Table label="Lines">
+            <THead><TH>What for</TH><TH align="right">Quantity</TH><TH align="right">Price each (LKR)</TH><TH align="right">Amount (LKR)</TH></THead>
+            <TBody>
+              {data.items.map(it => (
+                <TR key={it.id}>
+                  <TD at="title">{it.description}</TD>
+                  <TD align="right" className="max-sm:hidden">{Number(it.quantity).toLocaleString('en-LK')}</TD>
+                  <TD align="right" className="max-sm:hidden"><Money value={it.unit_price} /></TD>
+                  <TD at="value" align="right"><Money value={it.amount} /></TD>
+                  {Number(it.quantity) !== 1 && <TD at="break" className="sm:hidden">{Number(it.quantity).toLocaleString('en-LK')} × <Money value={it.unit_price} /></TD>}
+                </TR>
               ))}
-              {items.length === 0 && (
-                <div className="px-3 py-6 text-center text-sm text-zinc-500">No line items</div>
-              )}
-            </div>
-            </div>
-          </div>
-
-          {invoice.notes && (
-            <div className="mt-2">
-              <div className="text-xs uppercase tracking-widest text-zinc-500 mb-1">Notes</div>
-              <p className="text-sm text-zinc-300 whitespace-pre-wrap">{invoice.notes}</p>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <h3 className="text-sm font-semibold text-zinc-100 mb-4">Summary</h3>
-          <div className="space-y-3 text-sm">
-            <Row label="Subtotal" value={formatLKR(invoice.subtotal)} />
-            <Row label={`Tax (${Number(invoice.tax_rate).toFixed(2)}%)`} value={formatLKR(invoice.tax_amount)} />
-            <div className="border-t border-white/10 pt-3 flex items-center justify-between">
-              <span className="font-semibold text-zinc-100">Total</span>
-              <span className="text-xl font-semibold text-zinc-100 tabular-nums">{formatLKR(invoice.total)}</span>
-            </div>
-            {invoice.project && (
-              <div className="border-t border-white/10 pt-3">
-                <div className="text-xs text-zinc-500">Linked to project</div>
-                <Link to={`/projects/${invoice.project.slug}`} className="text-indigo-300 hover:text-indigo-200">{invoice.project.name}</Link>
-              </div>
-            )}
-          </div>
-        </Card>
+              {!data.items.length && <TR><TD at="title" className="text-soft">This invoice has no lines.</TD></TR>}
+            </TBody>
+          </Table>
+        )}
+        {i && (
+          <dl className="ml-auto mt-1 w-full space-y-2 border-t border-ink px-3 pt-3 sm:w-80">
+            {Number(i.tax_amount) > 0 && <>
+              <div className="flex justify-between"><dt className="text-soft">Subtotal</dt><dd><Money value={i.subtotal} /></dd></div>
+              <div className="flex justify-between"><dt className="text-soft">Tax, {Number(i.tax_rate)}%</dt><dd><Money value={i.tax_amount} /></dd></div>
+            </>}
+            <div className="flex items-baseline justify-between border-b-[3px] border-double border-ink pb-2 text-md font-semibold"><dt>Total</dt><dd className="wide text-lg"><Money value={i.total} /></dd></div>
+          </dl>
+        )}
+        {i?.notes && <div className="mt-6 max-w-read"><h2 className="text-sm text-soft">Notes</h2><p className="mt-0.5 whitespace-pre-wrap">{i.notes}</p></div>}
       </div>
 
-      <InvoiceFormModal open={editDisc.open} onClose={editDisc.onClose} invoice={invoice} onSaved={load} />
-      <ConfirmDialog
-        open={confirmDisc.open}
-        onClose={confirmDisc.onClose}
-        onConfirm={onDelete}
-        title="Delete this invoice?"
-        description={`${invoice.invoice_no} and its line items will be permanently removed.`}
-        confirmLabel="Delete"
-        loading={busy}
-      />
-    </div>
-  )
-}
-
-function Row({ label, value }) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-zinc-400">{label}</span>
-      <span className="text-zinc-100 tabular-nums">{value}</span>
-    </div>
+      <InvoiceFormModal open={!!form} onClose={() => setForm(null)} invoice={form?.invoice} start={form?.start} onSaved={saved => form.invoice ? reload() : navigate(`/invoices/${saved.invoice_no}`)} />
+      <MarkPaidDialog invoice={paying} onClose={() => setPaying(null)} onDone={reload} />
+      <DeleteInvoiceDialog invoice={removing} onClose={() => setRemoving(null)} onDone={() => navigate('/invoices')} />
+    </>
   )
 }

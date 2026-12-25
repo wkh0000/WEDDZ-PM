@@ -1,337 +1,147 @@
-import { useEffect, useState } from 'react'
-import {
-  Plus, ChevronDown, ChevronRight, MoreHorizontal, Pencil, Trash2, ListChecks, Send
-} from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
-import Card from '@/components/ui/Card'
-import Button from '@/components/ui/Button'
-import Badge from '@/components/ui/Badge'
-import Spinner from '@/components/ui/Spinner'
-import EmptyState from '@/components/ui/EmptyState'
-import DropdownMenu from '@/components/ui/DropdownMenu'
+import { useState } from 'react'
+import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react'
+import Button, { IconButton } from '@/components/ui/Button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
-import { useDisclosure } from '@/hooks/useDisclosure'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import Money from '@/components/ui/Money'
+import Status from '@/components/ui/Status'
+import { TableBones } from '@/components/ui/Table'
 import { useToast } from '@/context/ToastContext'
-import { formatLKR, formatDate } from '@/lib/format'
-import {
-  listProjectPhases, deletePhase, addDeliverable,
-  updateDeliverable, deleteDeliverable, PHASE_STATUSES
-} from '../api'
-import PhaseFormModal from './PhaseFormModal'
+import { useLoad } from '@/hooks/useLoad'
+import { count, formatSpan } from '@/lib/format'
+import { say } from '@/lib/errors'
 import { cn } from '@/lib/cn'
-
-const TONE_FOR_STATUS = Object.fromEntries(PHASE_STATUSES.map(s => [s.value, s.tone]))
-const LABEL_FOR_STATUS = Object.fromEntries(PHASE_STATUSES.map(s => [s.value, s.label]))
+import { addDeliverable, deleteDeliverable, deletePhase, listProjectPhases, PHASE_STATUSES, reorderPhases, updateDeliverable } from '../api'
+import PhaseFormModal from './PhaseFormModal'
 
 export default function PhasesTab({ projectId }) {
   const toast = useToast()
-  const formDisc = useDisclosure()
-  const confirmDisc = useDisclosure()
-  const [phases, setPhases] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [editing, setEditing] = useState(null)
-  const [deleting, setDeleting] = useState(null)
+  const { data: phases, error, loading, reload, set } = useLoad(`phases:${projectId}`, () => listProjectPhases(projectId))
+  const [form, setForm] = useState(null)
+  const [removing, setRemoving] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [expanded, setExpanded] = useState(() => new Set())
+  const [open, setOpen] = useState(null) // the ids that are open; before anybody pressed: the phases under way
 
-  useEffect(() => { load() }, [projectId])
+  if (error && !phases) return <LoadError error={error} onRetry={reload} what="the phases" />
+  if (loading) return <TableBones cols={3} rows={3} />
 
-  async function load() {
-    setLoading(true)
-    try { setPhases(await listProjectPhases(projectId)) }
-    catch (err) { toast.error(err.message || 'Failed to load phases') }
-    finally { setLoading(false) }
+  const isOpen = p => (open ? open.includes(p.id) : p.status === 'in_progress' || p.status === 'in_review')
+  const toggle = p => setOpen(phases.filter(x => (x.id === p.id ? !isOpen(x) : isOpen(x))).map(x => x.id))
+  const things = phases.flatMap(p => p.deliverables), done = things.filter(d => d.done).length
+  const total = phases.reduce((s, p) => s + Number(p.amount ?? 0), 0)
+
+  async function move(i, by) {
+    const next = [...phases]
+    next.splice(i + by, 0, ...next.splice(i, 1))
+    set(next)
+    try { await reorderPhases(next.map(p => p.id)) } catch (err) { toast.error(say(err, 'The order was not saved.')); reload() }
   }
-
-  function toggle(id) {
-    setExpanded(s => {
-      const next = new Set(s)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-  }
-
-  async function confirmDelete() {
-    if (!deleting) return
+  async function remove() {
     setBusy(true)
-    try {
-      await deletePhase(deleting.id)
-      toast.success('Phase removed')
-      setPhases(arr => arr.filter(p => p.id !== deleting.id))
-      confirmDisc.onClose()
-    } catch (err) {
-      toast.error(err.message || 'Delete failed')
-    } finally {
-      setBusy(false)
-    }
+    try { await deletePhase(removing.id); toast.success('Phase deleted.'); set(all => all.filter(p => p.id !== removing.id)); setRemoving(null) }
+    catch (err) { toast.error(say(err, 'The phase was not deleted.')) }
+    finally { setBusy(false) }
   }
-
-  // Aggregate progress across phases
-  const allDeliverables = phases.flatMap(p => p.deliverables ?? [])
-  const totalDeliv = allDeliverables.length
-  const doneDeliv = allDeliverables.filter(d => d.done).length
-  const completed = phases.filter(p => p.status === 'completed').length
 
   return (
-    <div className="space-y-4">
-      {/* Summary */}
-      {phases.length > 0 && (
-        <Card padded={false} className="!bg-white/[0.03]">
-          <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-white/10">
-            <SummaryCell label="Phases" value={phases.length} />
-            <SummaryCell label="Completed" value={`${completed}/${phases.length}`} tone={completed === phases.length ? 'emerald' : undefined} />
-            <SummaryCell label="Deliverables" value={totalDeliv === 0 ? '—' : `${doneDeliv}/${totalDeliv}`} />
-            <SummaryCell
-              label="Total milestones"
-              value={formatLKR(phases.reduce((s, p) => s + Number(p.amount ?? 0), 0))}
-            />
-          </div>
-        </Card>
-      )}
-
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-zinc-100">Project phases</h3>
-        <Button size="sm" leftIcon={<Plus className="w-4 h-4" />} onClick={() => { setEditing(null); formDisc.onOpen() }}>
-          Add phase
-        </Button>
-      </div>
-
-      {loading ? (
-        <div className="flex justify-center py-12"><Spinner size="lg" /></div>
-      ) : phases.length === 0 ? (
-        <EmptyState
-          icon={ListChecks}
-          title="No phases yet"
-          description="Break the project into delivery phases with milestones and deliverables."
-          action={
-            <Button leftIcon={<Plus className="w-4 h-4" />} onClick={() => { setEditing(null); formDisc.onOpen() }}>
-              Add the first phase
-            </Button>
-          }
-        />
-      ) : (
-        <div className="space-y-2">
-          {phases.map((phase, i) => (
-            <PhaseCard
-              key={phase.id}
-              index={i}
-              phase={phase}
-              expanded={expanded.has(phase.id)}
-              onToggle={() => toggle(phase.id)}
-              onEdit={() => { setEditing(phase); formDisc.onOpen() }}
-              onDelete={() => { setDeleting(phase); confirmDisc.onOpen() }}
-              onChanged={load}
+    <>
+      {!phases.length ? (
+        <EmptyState title="No phases yet" description="Split the work into parts with their own dates, payment and list of things to deliver." action={<Button onClick={() => setForm('new')}>Add phase</Button>} />
+      ) : <>
+        <div className="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <p>{things.length ? <><strong className="num font-semibold">{done} of {things.length}</strong> things delivered</> : count(phases.length, 'phase')}</p>
+          {total > 0 && <p className="text-soft">Payments: <Money value={total} className="text-ink" /></p>}
+          <Button size="sm" variant="ghost" className="ml-auto" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setForm('new')}>Add phase</Button>
+        </div>
+        <ol className="border-y border-line">
+          {phases.map((p, i) => (
+            <Phase
+              key={p.id} phase={p} n={i + 1} open={isOpen(p)} onToggle={() => toggle(p)}
+              onDeliverables={list => set(all => all.map(x => (x.id === p.id ? { ...x, deliverables: list } : x)))}
+              menu={[
+                { label: 'Edit', icon: Pencil, onClick: () => setForm(p) },
+                i > 0 && { label: 'Move up', icon: ArrowUp, onClick: () => move(i, -1) },
+                i < phases.length - 1 && { label: 'Move down', icon: ArrowDown, onClick: () => move(i, 1) },
+                { label: 'Delete…', icon: Trash2, danger: true, onClick: () => setRemoving(p) }
+              ]}
             />
           ))}
-        </div>
-      )}
-
-      <PhaseFormModal
-        open={formDisc.open}
-        onClose={formDisc.onClose}
-        projectId={projectId}
-        phase={editing}
-        onSaved={load}
-      />
+        </ol>
+      </>}
+      <PhaseFormModal open={!!form} onClose={() => setForm(null)} projectId={projectId} phase={form === 'new' ? null : form} onSaved={reload} />
       <ConfirmDialog
-        open={confirmDisc.open}
-        onClose={confirmDisc.onClose}
-        onConfirm={confirmDelete}
-        title="Delete this phase?"
-        description={deleting ? `"${deleting.name}" and its deliverables will be permanently removed.` : ''}
-        confirmLabel="Delete"
-        loading={busy}
+        open={!!removing} onClose={() => setRemoving(null)} onConfirm={remove} loading={busy} confirmLabel="Delete phase" title={`Delete “${removing?.name}”?`}
+        description={removing?.deliverables.length ? `Its list of ${count(removing.deliverables.length, 'thing')} goes too. This cannot be undone.` : 'This cannot be undone.'}
       />
-    </div>
+    </>
   )
 }
 
-function SummaryCell({ label, value, tone }) {
-  return (
-    <div className="px-4 py-3">
-      <div className="text-[10px] uppercase tracking-widest text-zinc-500">{label}</div>
-      <div className={cn('mt-0.5 text-base font-semibold tabular-nums', tone === 'emerald' ? 'text-emerald-300' : 'text-zinc-100')}>{value}</div>
-    </div>
-  )
-}
-
-function PhaseCard({ phase, index, expanded, onToggle, onEdit, onDelete, onChanged }) {
+function Phase({ phase: p, n, open, onToggle, onDeliverables, menu }) {
   const toast = useToast()
-  const [deliverables, setDeliverables] = useState(phase.deliverables ?? [])
-  const [newDeliv, setNewDeliv] = useState('')
+  const [text, setText] = useState('')
   const [adding, setAdding] = useState(false)
+  const s = PHASE_STATUSES.find(x => x.value === p.status) ?? PHASE_STATUSES[0]
+  const list = p.deliverables, done = list.filter(d => d.done).length
 
-  useEffect(() => { setDeliverables(phase.deliverables ?? []) }, [phase])
-
-  const total = deliverables.length
-  const done = deliverables.filter(d => d.done).length
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0
-
-  async function toggleDone(d) {
-    const optimistic = !d.done
-    setDeliverables(arr => arr.map(x => x.id === d.id ? { ...x, done: optimistic } : x))
-    try { await updateDeliverable(d.id, { done: optimistic }) }
-    catch (err) {
-      setDeliverables(arr => arr.map(x => x.id === d.id ? { ...x, done: d.done } : x))
-      toast.error(err.message || 'Failed')
-    }
+  /** Shows it at once and puts it back when the server says no. */
+  async function change(next, save, failed) {
+    onDeliverables(next)
+    try { await save() } catch (err) { onDeliverables(list); toast.error(say(err, failed)) }
   }
-
-  async function removeDeliv(d) {
-    const prev = deliverables
-    setDeliverables(arr => arr.filter(x => x.id !== d.id))
-    try { await deleteDeliverable(d.id) }
-    catch (err) { setDeliverables(prev); toast.error(err.message || 'Failed') }
-  }
-
-  async function addDeliv(e) {
-    e?.preventDefault()
-    const v = newDeliv.trim()
-    if (!v) return
+  async function add(e) {
+    e.preventDefault()
+    if (!text.trim() || adding) return
     setAdding(true)
-    try {
-      const created = await addDeliverable(phase.id, v)
-      setDeliverables(arr => [...arr, created])
-      setNewDeliv('')
-    } catch (err) { toast.error(err.message || 'Failed') }
+    try { onDeliverables([...list, await addDeliverable(p.id, text.trim())]); setText('') }
+    catch (err) { toast.error(say(err, 'It was not added.')) }
     finally { setAdding(false) }
   }
 
-  const tone = TONE_FOR_STATUS[phase.status] ?? 'default'
-
   return (
-    <Card padded={false} className="overflow-hidden hover:border-white/15 transition-colors">
-      {/* Header */}
-      <button
-        onClick={onToggle}
-        className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-white/[0.02] transition-colors"
-      >
-        <span className="shrink-0 mt-0.5 text-zinc-500">
-          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-        </span>
-        <span className="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-xs font-semibold text-indigo-300 tabular-nums">
-          {index + 1}
-        </span>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-medium text-zinc-100">{phase.name}</span>
-            <Badge tone={tone} dot>{LABEL_FOR_STATUS[phase.status] ?? phase.status}</Badge>
-            {phase.amount != null && (
-              <span className="text-xs text-zinc-300 tabular-nums">· {formatLKR(phase.amount)}</span>
-            )}
-          </div>
-          <div className="text-xs text-zinc-500 mt-0.5 flex items-center gap-2 flex-wrap">
-            {phase.start_date && <span>{formatDate(phase.start_date)}</span>}
-            {phase.start_date && phase.end_date && <span>→</span>}
-            {phase.end_date && <span>{formatDate(phase.end_date)}</span>}
-            {total > 0 && (
-              <>
-                <span>·</span>
-                <span className={done === total ? 'text-emerald-400' : ''}>
-                  {done}/{total} deliverables
-                </span>
-              </>
-            )}
-          </div>
-          {total > 0 && (
-            <div className="mt-2 h-1 rounded-full bg-white/5 overflow-hidden">
-              <div
-                className={cn('h-full transition-all', done === total ? 'bg-emerald-400' : 'bg-indigo-400/70')}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          )}
-        </div>
-        <span onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu
-            trigger={
-              <span className="p-1 rounded-md hover:bg-white/5 text-zinc-400 hover:text-zinc-200 inline-flex">
-                <MoreHorizontal className="w-4 h-4" />
+    <li className="border-b border-line last:border-b-0">
+      <div className="flex items-start gap-1 py-1">
+        <h2 className="min-w-0 flex-1">
+          <button type="button" aria-expanded={open} onClick={onToggle} className="group grid w-full select-text grid-cols-[1.75rem_minmax(0,1fr)_1.25rem] items-start gap-x-2 rounded py-2.5 pl-1 text-left sm:grid-cols-[1.75rem_minmax(0,1fr)_auto_1.25rem] sm:gap-x-4">
+            <span className="wide num text-md font-semibold leading-5 text-soft">{n}</span>
+            <span className="min-w-0">
+              <span className="block font-semibold">{p.name}</span>
+              <span className="mt-0.5 flex flex-wrap gap-x-4 text-sm text-soft">
+                <Status mark={s.mark} tone={s.tone}>{s.label}</Status>
+                {list.length > 0 && <span className="num">{done} of {list.length} delivered</span>}
+                {formatSpan(p.start_date, p.end_date) && <span className="num">{formatSpan(p.start_date, p.end_date)}</span>}
               </span>
-            }
-            items={[
-              { label: 'Edit phase', icon: Pencil, onClick: onEdit },
-              { separator: true },
-              { label: 'Delete phase', icon: Trash2, danger: true, onClick: onDelete }
-            ]}
-          />
-        </span>
-      </button>
-
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="border-t border-white/10 bg-white/[0.02] overflow-hidden"
-          >
-            <div className="px-4 py-3 space-y-3">
-              {phase.description && (
-                <p className="text-sm text-zinc-300 whitespace-pre-wrap">{phase.description}</p>
-              )}
-
-              <div>
-                <div className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Deliverables</div>
-                {deliverables.length === 0 && (
-                  <div className="text-xs text-zinc-500 italic mb-2">None yet — add what needs to ship in this phase.</div>
-                )}
-                <div className="space-y-1">
-                  {deliverables.map(d => (
-                    <div key={d.id} className="flex items-start gap-2 group px-1 py-1 rounded hover:bg-white/[0.03]">
-                      <input
-                        type="checkbox"
-                        checked={d.done}
-                        onChange={() => toggleDone(d)}
-                        className="w-4 h-4 mt-0.5 accent-indigo-500 cursor-pointer shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className={cn('text-sm', d.done ? 'line-through text-zinc-500' : 'text-zinc-200')}>{d.body}</div>
-                        {d.verification && (
-                          <div className="text-[11px] text-zinc-500 italic mt-0.5">Verify: {d.verification}</div>
-                        )}
-                      </div>
-                      <button
-                        onClick={() => removeDeliv(d)}
-                        className="opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-rose-400 p-1 transition"
-                        aria-label="Delete deliverable"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <form onSubmit={addDeliv} className="flex items-center gap-2 mt-2 pt-2 border-t border-white/5">
-                  <Plus className="w-4 h-4 text-zinc-500" />
-                  <input
-                    value={newDeliv}
-                    onChange={e => setNewDeliv(e.target.value)}
-                    placeholder="Add a deliverable…"
-                    className="flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none border-b border-transparent focus:border-white/15 py-1"
-                  />
-                  {newDeliv && (
-                    <button
-                      type="submit"
-                      disabled={adding}
-                      className="text-xs px-2 py-1 rounded-md bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 hover:bg-indigo-500/25"
-                    >
-                      <Send className="w-3 h-3" />
-                    </button>
-                  )}
-                </form>
-              </div>
-
-              {phase.notes && (
-                <div className="pt-2 border-t border-white/5">
-                  <div className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1">Notes</div>
-                  <p className="text-sm text-zinc-300 whitespace-pre-wrap">{phase.notes}</p>
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </Card>
+            </span>
+            {p.amount != null && <span className="max-sm:order-last max-sm:col-start-2">{<Money value={p.amount} />}</span>}
+            <ChevronDown className={cn('h-5 w-5 text-soft transition-transform duration-200 group-hover:text-ink motion-reduce:transition-none sm:col-start-4', open && 'rotate-180')} aria-hidden="true" />
+          </button>
+        </h2>
+        <div className="pt-1.5"><RowMenu label={`Actions for ${p.name}`} items={menu} /></div>
+      </div>
+      <div className="unfold" data-open={open}>
+        <div>
+          <div className="space-y-3 pb-5 pl-10 pr-2 sm:pl-12">
+            {p.description && <p className="max-w-read whitespace-pre-wrap">{p.description}</p>}
+            <ul>
+              {list.map(d => (
+                <li key={d.id} className="group flex items-start gap-1">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 py-1.5">
+                    <input type="checkbox" className="tick mt-px" checked={d.done} onChange={() => change(list.map(x => (x.id === d.id ? { ...x, done: !x.done } : x)), () => updateDeliverable(d.id, { done: !d.done }), 'It was not saved.')} />
+                    <span className="min-w-0"><span className={cn(d.done && 'text-soft')}>{d.body}</span>{d.verification && <span className="block text-sm text-soft">Ready when: {d.verification}</span>}</span>
+                  </label>
+                  <IconButton icon={X} size="sm" label={`Take “${d.body}” off the list`} className="mt-0.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100" onClick={() => change(list.filter(x => x.id !== d.id), () => deleteDeliverable(d.id), 'It was not removed.')} />
+                </li>
+              ))}
+            </ul>
+            <form onSubmit={add} className="flex max-w-lg items-center gap-2">
+              <input value={text} onChange={e => setText(e.target.value)} aria-label={`Something to deliver in ${p.name}`} placeholder="Something to deliver" className="field h-9 px-3" />
+              <Button type="submit" size="sm" variant="subtle" className="h-9" disabled={!text.trim()} loading={adding}>Add</Button>
+            </form>
+            {p.notes && <p className="max-w-read whitespace-pre-wrap border-l-2 border-line pl-3 text-soft">{p.notes}</p>}
+          </div>
+        </div>
+      </div>
+    </li>
   )
 }

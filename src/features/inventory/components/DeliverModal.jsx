@@ -1,167 +1,88 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Plus, X } from 'lucide-react'
-import Modal from '@/components/ui/Modal'
-import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
+import { useMemo } from 'react'
+import { X } from 'lucide-react'
+import { IconButton } from '@/components/ui/Button'
+import FormModal from '@/components/ui/FormModal'
+import Input, { NumberField } from '@/components/ui/Input'
 import Select from '@/components/ui/Select'
+import Textarea from '@/components/ui/Textarea'
+import { useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
-import { deliver, getDocument, addSerials } from '../api'
-import { onHand, validateMoves } from '../lib/stock'
+import { count } from '@/lib/format'
+import { today } from '@/lib/dates'
+import { addSerials, deliver, getDocument } from '../api'
+import { onHand } from '../lib/stock'
 import { regenerateDocument, saveBytes } from '../docs'
 import { useInventory } from '../pages/InventoryLayout'
 
-const today = () => new Date().toISOString().slice(0, 10)
+const pieces = text => (text ?? '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
 
 /**
- * Hand items over at a client site → delivery note + ledger rows.
- * `fromLocationId` fixes the source (a deployment's vehicle); otherwise the
- * user picks the office or a vehicle.
+ * Hands things over at a client's place: makes the delivery note and takes them out of stock.
+ * On a trip, fromId (the vehicle) and siteId are fixed; otherwise both can be chosen.
  */
-export default function DeliverModal({ open, onClose, clientId, siteIds, fromLocationId, deploymentId, defaultDate, onDelivered }) {
+export default function DeliverModal({ open, onClose, clientId, siteId, fromId, tripId = null, day, onDelivered }) {
   const toast = useToast()
   const { products, locations, clients, stock, reload } = useInventory()
-  const [siteId, setSiteId] = useState('')
-  const [fromId, setFromId] = useState('')
-  const [date, setDate] = useState(today())
-  const [billing, setBilling] = useState('Invoice to follow')
-  const [qty, setQty] = useState({})
-  const [extra, setExtra] = useState({})
-  const [contents, setContents] = useState({})
-  const [serials, setSerials] = useState({})
-  const [addId, setAddId] = useState('')
-  const [busy, setBusy] = useState(false)
+  const sites = locations.filter(l => l.kind === 'site' && l.active && (!clientId || l.client_id === clientId))
+  const sources = locations.filter(l => l.kind !== 'site' && l.active)
+  const f = useForm(open, () => ({ site: siteId ?? '', from: fromId ?? sources.find(l => l.kind === 'office')?.id ?? '', day: day ?? today(), billing: 'Invoice to follow', qty: {}, extra: {}, contents: {}, serials: {} }))
+  const v = f.form
 
-  const sites = locations.filter(l => l.kind === 'site' && l.active && (!clientId || l.client_id === clientId) && (!siteIds?.length || siteIds.includes(l.id)))
-  const sources = locations.filter(l => (l.kind === 'office' || l.kind === 'vehicle') && l.active)
+  const here = useMemo(() => products.filter(p => p.active && p.is_stock && onHand(stock, p.id, v.from) > 0), [products, stock, v.from])
+  const loose = products.filter(p => p.active && !p.is_stock && p.kind !== 'software'), extras = loose.filter(p => p.id in v.extra)
+  const have = p => onHand(stock, p.id, v.from)
+  const lines = [...here.map(p => ({ p, qty: Number(v.qty[p.id]) || 0 })), ...extras.map(p => ({ p, qty: Number(v.extra[p.id]) || 0 }))].filter(l => l.qty > 0)
+  const put = (key, id, value) => f.set(x => ({ [key]: { ...x[key], [id]: value } }))
 
-  useEffect(() => {
-    if (!open) return
-    setSiteId(sites[0]?.id ?? ''); setFromId(fromLocationId ?? sources.find(s => s.kind === 'office')?.id ?? '')
-    setDate(defaultDate ?? today()); setBilling('Invoice to follow'); setQty({}); setExtra({}); setContents({}); setSerials({}); setAddId('')
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const available = useMemo(() => products
-    .filter(p => p.active && p.is_stock && onHand(stock, p.id, fromId) > 0)
-    .map(p => ({ ...p, have: onHand(stock, p.id, fromId) })), [products, stock, fromId])
-  const nonStock = products.filter(p => p.active && !p.is_stock && p.kind !== 'software')
-
-  const lines = [
-    ...available.filter(p => Number(qty[p.id]) > 0).map(p => ({ product: p, qty: Number(qty[p.id]) })),
-    ...Object.entries(extra).filter(([, q]) => Number(q) > 0).map(([id, q]) => ({ product: products.find(p => p.id === id), qty: Number(q) }))
-  ]
-  const problems = validateMoves(stock, lines.filter(l => l.product.is_stock).map(l => ({
-    product_id: l.product.id, qty: l.qty, from_location_id: fromId, to_location_id: siteId
-  })), { products, locations })
-  for (const l of lines) {
-    const s = (serials[l.product.id] ?? '').split(/[\n,]+/).map(x => x.trim()).filter(Boolean)
-    if (s.length > l.qty) problems.push(`${l.product.name}: more serial numbers than items`)
-  }
-
-  async function submit() {
-    if (!siteId || !fromId || !lines.length || problems.length) return
-    setBusy(true)
-    try {
-      const payload = []
-      for (const l of lines) {
-        const p = l.product
-        const sn = (serials[p.id] ?? '').split(/[\n,]+/).map(x => x.trim()).filter(Boolean)
-        const serialRows = sn.length ? await addSerials(p.id, fromId, sn) : []
-        const parts = contents[p.id]
-        payload.push({
-          product_id: p.id, qty: l.qty,
-          ...(serialRows.length ? { serial_ids: serialRows.map(s => s.id) } : {}),
-          ...(parts !== undefined ? { components: parts.split('\n').map(s => s.trim()).filter(Boolean).map(name => ({ name })) } : {})
-        })
+  const save = () => f.submit(
+    v => ({
+      site: !v.site && 'Where does it go?', from: !v.from && 'Where is it taken from?', day: !v.day && 'Which day?',
+      ...Object.fromEntries(here.map(p => [p.id, Number(v.qty[p.id]) > have(p) ? `Only ${have(p)} there.` : pieces(v.serials[p.id]).length > Number(v.qty[p.id] || 0) && 'More serial numbers than pieces.'])),
+      form: !lines.length && 'Type how many pieces are handed over.'
+    }),
+    async v => {
+      const rows = []
+      for (const { p, qty } of lines) {
+        const serials = pieces(v.serials[p.id]), known = serials.length ? await addSerials(p.id, v.from, serials) : []
+        rows.push({ product_id: p.id, qty, ...(known.length && { serial_ids: known.map(s => s.id) }), ...(v.contents[p.id] !== undefined && { components: pieces(v.contents[p.id]).map(name => ({ name })) }) })
       }
-      const docId = await deliver({ siteId, fromLocationId: fromId, date, lines: payload, deploymentId, meta: billing.trim() ? { billing: billing.trim() } : {} })
-      const doc = await getDocument(docId)
+      const doc = await getDocument(await deliver({ siteId: v.site, fromLocationId: v.from, date: v.day, lines: rows, deploymentId: tripId, meta: v.billing.trim() ? { billing: v.billing.trim() } : {} }))
       await reload()
-      try {
-        const { bytes } = await regenerateDocument(doc, { clients, locations })
-        saveBytes(bytes, `${doc.doc_no}.pdf`)
-        toast.success(`${doc.doc_no} issued — PDF downloaded`)
-      } catch (err) {
-        toast.error(`${doc.doc_no} issued, but the PDF failed: ${err.message}`)
-      }
+      try { saveBytes((await regenerateDocument(doc, { clients, locations })).bytes, `${doc.doc_no}.pdf`); toast.success(`${doc.doc_no} is made. The PDF is in your downloads.`) }
+      catch { toast.error(`${doc.doc_no} is made, but its PDF is not. Get it later under Documents.`) }
       onDelivered?.(doc)
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Delivery failed')
-    } finally { setBusy(false) }
-  }
+    }, 'Nothing was delivered.')
 
-  const kitRow = p => (p.dn_components ?? []).length > 0 && (
-    <textarea
-      className="mt-1.5 w-full rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1.5 text-xs text-zinc-300"
-      rows={(p.dn_components ?? []).length}
-      value={contents[p.id] ?? p.dn_components.map(c => c.name).join('\n')}
-      onChange={e => setContents(s => ({ ...s, [p.id]: e.target.value }))}
-      title="Set contents printed on the delivery note (one per line)"
-    />
-  )
-
-  return (
-    <Modal open={open} onClose={onClose} width="xl" title="Deliver to site" description="Creates a delivery note for the branch manager to sign."
-      footer={<>
-        <span className="mr-auto text-xs text-zinc-500">{lines.reduce((s, l) => s + l.qty, 0)} items</span>
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={submit} loading={busy} disabled={!siteId || !lines.length || problems.length > 0}>Issue delivery note</Button>
-      </>}>
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <Select label="Deliver to" value={siteId} onChange={e => setSiteId(e.target.value)} options={sites.map(s => ({ value: s.id, label: s.name }))} />
-          <Select label="From" value={fromId} disabled={!!fromLocationId} onChange={e => { setFromId(e.target.value); setQty({}) }} options={sources.map(s => ({ value: s.id, label: s.name }))} />
-          <Input label="Delivery date" type="date" value={date} onChange={e => setDate(e.target.value)} />
-          <Input label="Billing line" value={billing} onChange={e => setBilling(e.target.value)} hint="Leave blank to omit" />
-        </div>
-
-        <div className="rounded-xl border border-white/10 divide-y divide-white/5">
-          <div className="px-3 py-2 text-[11px] uppercase tracking-widest text-zinc-500 flex"><span className="flex-1">Item</span><span className="w-20 text-right">Available</span><span className="w-24 text-right">Deliver</span></div>
-          {available.length === 0 && <div className="px-3 py-4 text-sm text-zinc-500">Nothing in stock at this location.</div>}
-          {available.map(p => (
-            <div key={p.id} className="px-3 py-2">
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm text-zinc-100 truncate">{p.dn_name || p.name}</div>
-                  {p.dn_detail && <div className="text-xs text-zinc-500">{p.dn_detail}</div>}
-                </div>
-                <span className="w-20 text-right tabular-nums text-zinc-400">{p.have}</span>
-                <input type="number" min="0" max={p.have} value={qty[p.id] ?? ''} placeholder="0"
-                  onChange={e => setQty(s => ({ ...s, [p.id]: e.target.value }))}
-                  className="w-24 text-right rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1.5 text-sm text-zinc-100" />
-              </div>
-              {Number(qty[p.id]) > 0 && kitRow(p)}
-              {Number(qty[p.id]) > 0 && p.track_serials && (
-                <input className="mt-1.5 w-full rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1.5 text-xs text-zinc-300"
-                  placeholder="Serial numbers (optional, comma-separated)" value={serials[p.id] ?? ''}
-                  onChange={e => setSerials(s => ({ ...s, [p.id]: e.target.value }))} />
-              )}
-            </div>
-          ))}
-          {Object.keys(extra).map(id => {
-            const p = products.find(x => x.id === id)
-            return (
-              <div key={id} className="px-3 py-2 flex items-center gap-2">
-                <div className="flex-1 text-sm text-zinc-100">{p.dn_name || p.name} <span className="text-xs text-zinc-500">(not stocked)</span></div>
-                <input type="number" min="1" value={extra[id]} onChange={e => setExtra(s => ({ ...s, [id]: e.target.value }))}
-                  className="w-24 text-right rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1.5 text-sm text-zinc-100" />
-                <button className="p-1 text-zinc-500 hover:text-zinc-200" onClick={() => setExtra(s => { const n = { ...s }; delete n[id]; return n })}><X className="w-4 h-4" /></button>
-              </div>
-            )
-          })}
-        </div>
-
-        {nonStock.length > 0 && (
-          <div className="flex items-end gap-2">
-            <div className="flex-1">
-              <Select label="Add a non-stock item (e.g. staff ID cards)" value={addId} onChange={e => setAddId(e.target.value)}
-                options={[{ value: '', label: 'Choose…' }, ...nonStock.filter(p => !(p.id in extra)).map(p => ({ value: p.id, label: p.name }))]} />
-            </div>
-            <Button variant="subtle" leftIcon={<Plus className="w-4 h-4" />} disabled={!addId} onClick={() => { setExtra(s => ({ ...s, [addId]: '1' })); setAddId('') }}>Add</Button>
-          </div>
-        )}
-        {problems.map(p => <p key={p} className="text-sm text-rose-300">{p}</p>)}
+  const item = (p, value, change, note) => (
+    <li key={p.id} className="py-2.5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1 pt-1"><span className="font-medium">{p.dn_name || p.name}</span><span className="block text-sm text-soft">{note}</span></div>
+        <NumberField hideLabel label={`Pieces of ${p.name}`} placeholder="0" step={1} min={0} wrapClassName="w-24" value={value} onChange={change} error={f.errors[p.id]} />
+        {p.id in v.extra && <IconButton icon={X} label={`Take ${p.name} off`} className="mt-1" onClick={() => f.set(x => { const extra = { ...x.extra }; delete extra[p.id]; return { extra } })} />}
       </div>
-    </Modal>
+      {Number(value) > 0 && (p.dn_components?.length > 0 || p.track_serials) && (
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          {p.dn_components?.length > 0 && <Textarea label="What is in the set" rows={p.dn_components.length} hint="One thing on each line, as printed." value={v.contents[p.id] ?? p.dn_components.map(c => c.name).join('\n')} onChange={e => put('contents', p.id, e.target.value)} />}
+          {p.track_serials && <Textarea label="Serial numbers" optional rows={2} hint="One on each line. Needed for the warranty." value={v.serials[p.id] ?? ''} onChange={e => put('serials', p.id, e.target.value)} />}
+        </div>
+      )}
+    </li>
+  )
+  return (
+    <FormModal
+      open={open} onClose={onClose} form={f} onSubmit={save} width="lg" title="Deliver" description="Makes a delivery note to be signed, and takes the pieces out of stock."
+      submitLabel="Make delivery note" extra={<span className="text-soft">{count(lines.reduce((s, l) => s + l.qty, 0), 'piece')}</span>}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select label="To" placeholder="Choose a place" disabled={!!siteId} options={sites.map(s => ({ value: s.id, label: s.name }))} {...f.field('site')} />
+        <Select label="From" disabled={!!fromId} options={sources.map(s => ({ value: s.id, label: s.name }))} {...f.field('from')} onChange={e => f.set({ from: e.target.value, qty: {}, serials: {} })} />
+        <Input label="Day" type="date" required max={today()} {...f.field('day')} />
+        <Input label="Line about the bill" optional hint="Printed on the note." {...f.field('billing')} />
+      </div>
+      {here.length ? <ul className="divide-y divide-line border-y border-line">{here.map(p => item(p, v.qty[p.id] ?? '', e => put('qty', p.id, e.target.value), `${have(p)} there${p.dn_detail ? `, ${p.dn_detail}` : ''}`))}</ul> : <p className="rounded bg-side px-3 py-4 text-soft">{locations.find(l => l.id === v.from)?.name ?? 'This place'} has nothing in stock.</p>}
+      {extras.length > 0 && <ul className="divide-y divide-line border-b border-line">{extras.map(p => item(p, v.extra[p.id], e => put('extra', p.id, e.target.value), 'not counted in stock'))}</ul>}
+      {loose.length > extras.length && <Select label="Something that is not counted in stock" optional placeholder="Choose" value="" onChange={e => e.target.value && put('extra', e.target.value, '1')} options={loose.filter(p => !(p.id in v.extra)).map(p => ({ value: p.id, label: p.name }))} />}
+    </FormModal>
   )
 }

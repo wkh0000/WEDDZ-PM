@@ -1,45 +1,20 @@
 import { cn } from '@/lib/cn'
 import { initials } from '@/lib/format'
 
-const sizes = {
-  xs: 'h-6 w-6 text-[10px]',
-  sm: 'h-8 w-8 text-xs',
-  md: 'h-10 w-10 text-sm',
-  lg: 'h-14 w-14 text-base',
-  xl: 'h-20 w-20 text-xl'
-}
+const sizes = { xs: 'h-6 w-6 text-[10px]', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-base', lg: 'h-14 w-14 text-lg', xl: 'h-20 w-20 text-xl' }
+const hues = [255, 165, 75, 20, 310, 215]
 
-const palette = [
-  'bg-indigo-500/20 text-indigo-200 border-indigo-500/30',
-  'bg-emerald-500/20 text-emerald-200 border-emerald-500/30',
-  'bg-amber-500/20 text-amber-200 border-amber-500/30',
-  'bg-rose-500/20 text-rose-200 border-rose-500/30',
-  'bg-violet-500/20 text-violet-200 border-violet-500/30',
-  'bg-sky-500/20 text-sky-200 border-sky-500/30'
-]
-
-function paletteFor(name) {
-  if (!name) return palette[0]
-  let h = 0
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0
-  return palette[Math.abs(h) % palette.length]
-}
-
+/** A person: their picture, or their initials on a colour that stays the same for the same name. */
 export default function Avatar({ name, src, size = 'md', className }) {
-  const tone = paletteFor(name)
+  let h = 0
+  for (const c of name ?? '') h = (h * 31 + c.charCodeAt(0)) | 0
+  const hue = hues[Math.abs(h) % hues.length]
   return (
-    <span className={cn(
-      'inline-flex items-center justify-center rounded-full border font-semibold uppercase select-none overflow-hidden',
-      sizes[size],
-      !src && tone,
-      src && 'border-white/15 bg-white/5',
-      className
-    )}>
-      {src ? (
-        <img src={src} alt={name ?? ''} className="w-full h-full object-cover" />
-      ) : (
-        <span>{initials(name)}</span>
-      )}
+    <span
+      className={cn('inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-semibold', sizes[size], className)}
+      style={src ? undefined : { background: `oklch(var(--person-back) ${hue})`, color: `oklch(var(--person-text) ${hue})` }}
+    >
+      {src ? <img src={src} alt={name ?? ''} width="80" height="80" className="h-full w-full object-cover" /> : <><span aria-hidden="true">{initials(name)}</span><span className="sr-only">{name}</span></>}
     </span>
   )
 }

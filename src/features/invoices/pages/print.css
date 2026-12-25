@@ -1,0 +1,52 @@
+/* The letterhead as a web page. Always the colours of the paper, whatever the theme. */
+.paper-desk { min-height: 100dvh; padding-bottom: 32px; background: rgb(var(--side)); }
+.paper {
+  --navy: #162b54; --red: #d7263d; --blue: #1f5bcb; /* a touch darker than on the PDF: small letters on the pale strip */ --strip: #edf1f7; --hair: #c9d3e3; --text: #1e293b; --quiet: #5b6475;
+  display: flex; flex-direction: column; width: min(794px, 100%); min-height: 1122px; margin: 0 auto; background: #fff; color: var(--text);
+  font-size: 13px; line-height: 1.45; color-scheme: light; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.paper h1, .paper h2 { margin: 0; }
+.paper h2 { color: var(--navy); font-size: 11.5px; font-weight: 700; }
+.paper-band { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 53px; border-bottom: 5px solid var(--red); background: var(--navy); color: #fff; }
+.paper-band img { width: 222px; height: auto; }
+.paper-band h1 { font-size: 25px; font-weight: 700; font-stretch: 115%; line-height: 1.1; }
+.paper-band p { color: #bec4cf; font-variant-numeric: tabular-nums; }
+.paper-strip { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 24px; padding: 18px 53px 20px; background: var(--strip); font-size: 12px; }
+.paper-strip section { display: flex; min-width: 0; flex-direction: column; overflow-wrap: anywhere; }
+.paper-strip h2 { margin-bottom: 4px; color: var(--blue); }
+.paper-body { flex: 1; padding: 30px 53px 24px; }
+.paper table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.paper thead { display: table-header-group; }
+.paper th { padding: 7px 10px; background: var(--navy); color: #fff; font-size: 12px; font-weight: 600; text-align: right; white-space: nowrap; }
+.paper th:first-child, .paper td:first-child { width: 58%; text-align: left; }
+.paper td { padding: 8px 10px; border-bottom: 1px solid var(--hair); text-align: right; vertical-align: top; }
+.paper tbody tr { break-inside: avoid; }
+.paper tbody tr:last-child td { border-color: var(--navy); }
+.paper tfoot td, .paper tfoot td:first-child { padding: 6px 10px; border: 0; text-align: right; }
+.paper-total { margin-top: 22px; padding: 14px 20px 14px 16px; border-left: 6px solid var(--red); background: var(--navy); color: #fff; break-inside: avoid; }
+.paper-total div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.paper-total h2 { color: #ccd0d9; font-size: 13px; }
+.paper-total b { font-size: 24px; font-stretch: 110%; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.paper-total p { margin-top: 2px; font-size: 12px; }
+.paper-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 22px; }
+.paper-boxes section { padding: 12px 15px 14px; border: 1px solid var(--hair); border-top: 3px solid var(--blue); font-size: 12px; break-inside: avoid; }
+.paper-boxes h2 { margin-bottom: 6px; }
+.paper-boxes hr { margin: 7px 0; border: 0; border-top: 1px solid var(--hair); }
+.paper-end { margin-top: 26px; color: var(--quiet); font-size: 11.5px; text-align: center; }
+.paper-foot { display: flex; flex-direction: column; align-items: center; padding: 12px 20px 13px; background: var(--navy); color: #ccd0d9; font-size: 11px; text-align: center; }
+.paper-foot b { color: #fff; font-size: 12.5px; }
+
+@media screen and (max-width: 700px) {
+  .paper { min-height: 0; }
+  .paper-band, .paper-strip, .paper-body { padding-left: 18px; padding-right: 18px; }
+  .paper-band img { width: 150px; }
+  .paper-strip, .paper-boxes { grid-template-columns: 1fr; gap: 16px; }
+  .paper th:first-child, .paper td:first-child { width: auto; }
+  .paper th, .paper td { padding-left: 5px; padding-right: 5px; }
+  .paper-total div { flex-direction: column; gap: 2px; }
+}
+@media print {
+  @page { size: A4; margin: 0; }
+  .paper-desk { min-height: 0; padding: 0; background: #fff; }
+  .paper { width: 100%; min-height: 297mm; }
+}

@@ -4,43 +4,19 @@ import Button from './Button'
 import { downloadTablePdf } from '@/lib/exportPdf'
 import { useToast } from '@/context/ToastContext'
 
-/**
- * "Download PDF" button for list pages. Pass `data` as the PDF payload
- * (see downloadTablePdf) or a function returning it — the function form
- * is evaluated on click so it captures the current filtered rows.
- */
-export default function DownloadPdfButton({
-  data, disabled = false, size = 'md', variant = 'subtle', label = 'Download PDF'
-}) {
+/** Makes a PDF of what the list shows now. `data` is the PDF's content or a function that gives it when pressed. */
+export default function DownloadPdfButton({ data, disabled = false, size = 'md', variant = 'subtle', label = 'Download PDF' }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-
-  async function onClick() {
+  async function press() {
     setBusy(true)
     try {
       const payload = typeof data === 'function' ? await data() : data
-      if (!payload || !payload.rows?.length) {
-        toast.info('Nothing to export yet')
-        return
-      }
-      await downloadTablePdf(payload)
+      if (!payload?.rows?.length) toast.info('There is nothing in this list to put in a PDF.')
+      else await downloadTablePdf(payload)
     } catch (e) {
-      toast.error(e.message || 'PDF export failed')
-    } finally {
-      setBusy(false)
-    }
+      toast.error(`The PDF could not be made. ${e.message ?? ''}`)
+    } finally { setBusy(false) }
   }
-
-  return (
-    <Button
-      onClick={onClick}
-      loading={busy}
-      disabled={disabled}
-      size={size}
-      variant={variant}
-      leftIcon={<Download className="w-4 h-4" />}
-    >
-      {label}
-    </Button>
-  )
+  return <Button onClick={press} loading={busy} disabled={disabled} size={size} variant={variant} leftIcon={<Download className="h-4 w-4" />}>{label}</Button>
 }

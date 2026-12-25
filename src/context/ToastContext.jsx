@@ -1,93 +1,66 @@
-import { createContext, useContext, useState, useCallback, useRef } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
-import { CheckCircle2, XCircle, AlertCircle, Info, X } from 'lucide-react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { StatusMark } from '@/components/ui/Status'
+import { IconButton } from '@/components/ui/Button'
 
 const ToastContext = createContext(null)
+const looks = { success: ['done', 'good'], error: ['late', 'bad'], warning: ['late', 'warn'], info: ['open', 'blue'] }
 
+/** Short messages after something happened. Errors stay longer, and nothing leaves while the mouse is on it. */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
-  const idRef = useRef(0)
+  const next = useRef(0)
 
-  const dismiss = useCallback((tid) => {
-    setToasts(t => t.filter(x => x.id !== tid))
+  const dismiss = useCallback(id => {
+    setToasts(all => all.map(t => t.id === id ? { ...t, closing: true } : t))
+    setTimeout(() => setToasts(all => all.filter(t => t.id !== id)), 160)
   }, [])
 
-  const show = useCallback((toast) => {
-    const tid = ++idRef.current
-    const item = { id: tid, type: 'info', duration: 4000, ...toast }
-    setToasts(t => [...t, item])
-    if (item.duration > 0) {
-      setTimeout(() => dismiss(tid), item.duration)
+  // The same object for the life of the app: pages may list `toast` in an effect without running it again.
+  const api = useMemo(() => {
+    const show = toast => {
+      const id = ++next.current
+      const item = { type: 'info', ...toast, id }
+      item.duration ??= item.type === 'error' || item.action ? 9000 : 4500
+      // The same words again replace the old message instead of piling up.
+      setToasts(all => [...all.filter(t => t.message !== item.message), item].slice(-3))
+      return id
     }
-    return tid
+    const of = type => (message, more) => show({ ...more, type, message })
+    return { show, dismiss, success: of('success'), error: of('error'), info: of('info'), warning: of('warning') }
   }, [dismiss])
 
-  const success = useCallback((message, opts) => show({ type: 'success', message, ...opts }), [show])
-  const error   = useCallback((message, opts) => show({ type: 'error',   message, ...opts }), [show])
-  const info    = useCallback((message, opts) => show({ type: 'info',    message, ...opts }), [show])
-  const warning = useCallback((message, opts) => show({ type: 'warning', message, ...opts }), [show])
-
   return (
-    <ToastContext.Provider value={{ show, success, error, info, warning, dismiss }}>
+    <ToastContext.Provider value={api}>
       {children}
-      <ToastContainer toasts={toasts} onDismiss={dismiss} />
+      {createPortal(
+        <div data-layer="" role="region" aria-label="Messages" className="no-print pointer-events-none fixed inset-x-3 bottom-[calc(84px+env(safe-area-inset-bottom))] z-toast flex flex-col items-center gap-2 md:inset-x-auto md:bottom-5 md:right-5 md:items-end">
+          <div aria-live="polite" className="contents">{toasts.filter(t => t.type !== 'error').map(t => <Toast key={t.id} toast={t} dismiss={dismiss} />)}</div>
+          <div aria-live="assertive" className="contents">{toasts.filter(t => t.type === 'error').map(t => <Toast key={t.id} toast={t} dismiss={dismiss} />)}</div>
+        </div>, document.body)}
     </ToastContext.Provider>
   )
 }
 
-function ToastContainer({ toasts, onDismiss }) {
+function Toast({ toast, dismiss }) {
+  const [held, setHeld] = useState(false)
+  const [mark, tone] = looks[toast.type] ?? looks.info
+  useEffect(() => {
+    if (held || !(toast.duration > 0)) return
+    const t = setTimeout(() => dismiss(toast.id), toast.duration)
+    return () => clearTimeout(t)
+  }, [held, toast.duration, toast.id, dismiss])
   return (
-    <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none w-full max-w-sm">
-      <AnimatePresence>
-        {toasts.map(t => (
-          <motion.div
-            key={t.id}
-            layout
-            initial={{ opacity: 0, x: 24, scale: 0.96 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 24, scale: 0.96 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="pointer-events-auto"
-          >
-            <ToastItem toast={t} onDismiss={() => onDismiss(t.id)} />
-          </motion.div>
-        ))}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-const iconFor = {
-  success: CheckCircle2,
-  error: XCircle,
-  warning: AlertCircle,
-  info: Info
-}
-
-const toneFor = {
-  success: 'border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-300',
-  error:   'border-rose-500/30 bg-rose-500/[0.08] text-rose-300',
-  warning: 'border-amber-500/30 bg-amber-500/[0.08] text-amber-300',
-  info:    'border-indigo-500/30 bg-indigo-500/[0.08] text-indigo-300'
-}
-
-function ToastItem({ toast, onDismiss }) {
-  const Icon = iconFor[toast.type] || Info
-  return (
-    <div className={cn(
-      'glass-strong border rounded-xl px-4 py-3 pr-10 shadow-glow flex items-start gap-3 relative',
-      toneFor[toast.type] || toneFor.info
-    )}>
-      <Icon className="w-5 h-5 shrink-0 mt-0.5" />
-      <div className="text-sm text-zinc-100 flex-1">{toast.message}</div>
-      <button
-        onClick={onDismiss}
-        className="absolute top-2 right-2 text-zinc-400 hover:text-zinc-200 transition-colors p-1"
-        aria-label="Dismiss"
-      >
-        <X className="w-4 h-4" />
-      </button>
+    <div
+      data-closing={toast.closing ? '' : undefined} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
+      className={cn('toast pointer-events-auto flex w-full max-w-[400px] items-start gap-2.5 rounded-lg bg-raised py-2 pl-3.5 pr-1.5 shadow-pop md:w-auto md:min-w-[260px]')}
+    >
+      <StatusMark mark={mark} tone={tone} className="mt-[9px]" />
+      <p className="min-w-0 flex-1 py-1.5">{toast.message}</p>
+      {toast.action && <button type="button" className="btn h-8 px-2 font-semibold text-link hover:bg-accent-soft" onClick={() => { toast.action.onClick(); dismiss(toast.id) }}>{toast.action.label}</button>}
+      <IconButton icon={X} label="Dismiss" onClick={() => dismiss(toast.id)} />
     </div>
   )
 }

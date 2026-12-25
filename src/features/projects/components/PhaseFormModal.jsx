@@ -1,124 +1,38 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
-import Textarea from '@/components/ui/Textarea'
 import Select from '@/components/ui/Select'
-import Button from '@/components/ui/Button'
+import Textarea from '@/components/ui/Textarea'
+import { orNull, useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
-import { createPhase, updatePhase, PHASE_STATUSES } from '../api'
+import { createPhase, PHASE_STATUSES, updatePhase } from '../api'
 
 export default function PhaseFormModal({ open, onClose, projectId, phase, onSaved }) {
   const toast = useToast()
-  const isEdit = !!phase
-  const [form, setForm] = useState(empty())
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    setErrors({})
-    setForm(phase ? { ...empty(), ...phase, amount: phase.amount ?? '' } : empty())
-  }, [open, phase])
-
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.name?.trim()) errs.name = 'Name is required'
-    if (form.start_date && form.end_date && form.end_date < form.start_date) errs.end_date = 'End must be after start'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-    setSubmitting(true)
-    try {
-      const payload = {
-        name: form.name.trim(),
-        description: form.description?.trim() || null,
-        status: form.status || 'not_started',
-        start_date: form.start_date || null,
-        end_date: form.end_date || null,
-        amount: form.amount === '' || form.amount == null ? null : Number(form.amount),
-        notes: form.notes?.trim() || null
-      }
-      const saved = isEdit
-        ? await updatePhase(phase.id, payload)
-        : await createPhase({ projectId, ...payload })
-      toast.success(isEdit ? 'Phase updated' : 'Phase added')
-      onSaved?.(saved)
+  const f = useForm(open, () => ({
+    name: phase?.name ?? '', description: phase?.description ?? '', status: phase?.status ?? 'not_started', start_date: phase?.start_date ?? '',
+    end_date: phase?.end_date ?? '', amount: phase?.amount ?? '', notes: phase?.notes ?? ''
+  }))
+  const save = () => f.submit(
+    v => ({ name: !v.name.trim() && 'Give the phase a name.', end_date: v.start_date && v.end_date && v.end_date < v.start_date && 'The end is before the start.' }),
+    async v => {
+      const values = { name: v.name.trim(), description: orNull(v.description), status: v.status, start_date: v.start_date || null, end_date: v.end_date || null, amount: v.amount === '' ? null : Number(v.amount), notes: orNull(v.notes) }
+      if (phase) await updatePhase(phase.id, values)
+      else await createPhase({ projectId, ...values })
+      toast.success(phase ? 'Phase saved.' : 'Phase added.')
+      onSaved?.()
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
+    }, 'The phase was not saved.')
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Phase' : 'Add Phase'}
-      width="lg"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Add phase'}</Button>
-        </>
-      }
-    >
-      <form onSubmit={onSubmit} className="space-y-4">
-        <Input
-          label="Name *"
-          value={form.name}
-          onChange={set('name')}
-          error={errors.name}
-          placeholder="Phase 1 — Discovery & Launch MVP"
-          autoFocus
-        />
-        <Textarea
-          label="Description"
-          value={form.description ?? ''}
-          onChange={set('description')}
-          rows={3}
-          placeholder="Business goal, scope, constraints…"
-        />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Select
-            label="Status"
-            value={form.status ?? 'not_started'}
-            onChange={set('status')}
-            options={PHASE_STATUSES}
-          />
-          <Input
-            label="Start date"
-            type="date"
-            value={form.start_date ?? ''}
-            onChange={set('start_date')}
-          />
-          <Input
-            label="End date"
-            type="date"
-            value={form.end_date ?? ''}
-            onChange={set('end_date')}
-            error={errors.end_date}
-          />
-        </div>
-        <Input
-          label="Milestone amount (LKR)"
-          type="number" step="0.01" min="0" prefix="LKR"
-          value={form.amount}
-          onChange={set('amount')}
-          hint="Optional — payment milestone tied to this phase."
-        />
-        <Textarea label="Notes" value={form.notes ?? ''} onChange={set('notes')} rows={2} />
-      </form>
-    </Modal>
+    <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title={phase ? 'Edit phase' : 'Add phase'} submitLabel={phase ? 'Save' : 'Add phase'} width="lg">
+      <Input label="Name" placeholder="Branches 2 to 6" {...f.field('name')} />
+      <Textarea label="What gets done" optional {...f.field('description')} />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Select label="Status" options={PHASE_STATUSES} {...f.field('status')} />
+        <Input label="Start" optional type="date" {...f.field('start_date')} />
+        <Input label="End" optional type="date" {...f.field('end_date')} />
+      </div>
+      <Input label="Payment for this phase" optional type="number" min={0} step="0.01" prefix="LKR" wrapClassName="sm:max-w-[calc(33.33%-11px)]" {...f.field('amount')} />
+      <Textarea label="Notes" optional rows={2} {...f.field('notes')} />
+    </FormModal>
   )
-}
-
-function empty() {
-  return {
-    name: '', description: '', status: 'not_started',
-    start_date: '', end_date: '', amount: '', notes: ''
-  }
 }

@@ -1,22 +1,16 @@
-import Badge from '@/components/ui/Badge'
+import Status from '@/components/ui/Status'
 
-const map = {
-  planning:  { tone: 'sky',     label: 'Planning' },
-  active:    { tone: 'indigo',  label: 'Active' },
-  on_hold:   { tone: 'amber',   label: 'On Hold' },
-  completed: { tone: 'emerald', label: 'Completed' },
-  cancelled: { tone: 'rose',    label: 'Cancelled' }
+const looks = {
+  planning:  ['open', 'plain', 'Planning'],
+  active:    ['half', 'blue', 'Active'],
+  on_hold:   ['hold', 'warn', 'On hold'],
+  completed: ['done', 'good', 'Completed'],
+  cancelled: ['stop', 'plain', 'Cancelled']
 }
 
-export function projectStatusBadge(status) {
-  const m = map[status] ?? { tone: 'default', label: status ?? 'Unknown' }
-  return <Badge tone={m.tone} dot>{m.label}</Badge>
+export function ProjectStatus({ status, className }) {
+  const [mark, tone, label] = looks[status] ?? ['open', 'plain', status ?? 'Unknown']
+  return <Status mark={mark} tone={tone} className={className}>{label}</Status>
 }
 
-export const PROJECT_STATUSES = [
-  { value: 'planning',  label: 'Planning' },
-  { value: 'active',    label: 'Active' },
-  { value: 'on_hold',   label: 'On Hold' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' }
-]
+export const PROJECT_STATUSES = Object.entries(looks).map(([value, [, , label]]) => ({ value, label }))

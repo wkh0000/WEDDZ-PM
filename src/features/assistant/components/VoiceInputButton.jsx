@@ -1,62 +1,28 @@
-import { Mic, MicOff } from 'lucide-react'
-import { motion } from 'framer-motion'
-import { useSpeechRecognition } from '../hooks/useSpeechRecognition'
+import { useEffect } from 'react'
+import { Mic, Square } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition'
 
-/**
- * Mic button beside the chat composer. While listening:
- *  - The button glows red and gently pulses.
- *  - Each finalized chunk of speech is appended to the input via onTranscript.
- *  - Auto-stops on a natural pause (default Web Speech behaviour with continuous=false).
- *  - Clicking stops manually.
- *
- * Hidden in browsers without SpeechRecognition (Firefox).
- */
+const PROBLEMS = {
+  'not-allowed': 'The microphone is blocked. Allow it for this page in the browser’s address bar.',
+  'service-not-allowed': 'The microphone is blocked. Allow it for this page in the browser’s address bar.',
+  'audio-capture': 'No microphone was found.',
+  network: 'Speaking needs the internet. Check the connection.'
+}
+
+/** Say it instead of typing it. The words land in the text box. Not shown in browsers that cannot do it. */
 export default function VoiceInputButton({ onTranscript, onError, disabled }) {
   const { supported, listening, error, start, stop } = useSpeechRecognition()
-
+  // Once per problem. Silence and stopping are not problems.
+  useEffect(() => { if (error && !['no-speech', 'aborted'].includes(error.code)) onError?.(PROBLEMS[error.code] ?? 'The microphone did not work. Type it instead.') }, [error]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!supported) return null
-
-  function toggle() {
-    if (listening) { stop(); return }
-    start({
-      lang: navigator.language || 'en-US',
-      interimResults: false,
-      onFinal: (text) => onTranscript?.(text),
-      onError: (e) => onError?.(e)
-    })
-  }
-
-  // Surface the error once (caller can swallow)
-  if (error && onError) onError(error)
-
   return (
     <button
-      type="button"
-      onClick={toggle}
-      disabled={disabled}
-      title={listening ? 'Stop recording' : 'Voice input'}
-      aria-label={listening ? 'Stop recording' : 'Start voice input'}
-      className={cn(
-        'shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors relative',
-        listening
-          ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
-          : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-400 hover:text-zinc-200',
-        disabled && 'opacity-40 cursor-not-allowed'
-      )}
+      type="button" disabled={disabled} aria-pressed={listening} aria-label={listening ? 'Stop listening' : 'Speak'} title={listening ? 'Stop listening' : 'Speak'}
+      onClick={() => listening ? stop() : start({ onFinal: onTranscript })}
+      className={cn('btn btn-icon h-9 w-9', listening ? 'bg-bad-fill text-white' : 'text-soft hover:bg-well hover:text-ink')}
     >
-      {listening ? (
-        <>
-          <motion.span
-            className="absolute inset-0 rounded-lg bg-rose-500/30"
-            animate={{ opacity: [0.3, 0.6, 0.3] }}
-            transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-          />
-          <MicOff className="w-4 h-4 relative" />
-        </>
-      ) : (
-        <Mic className="w-4 h-4" />
-      )}
+      {listening ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}
     </button>
   )
 }

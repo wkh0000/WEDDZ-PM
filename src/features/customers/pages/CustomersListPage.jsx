@@ -1,191 +1,79 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search, Users, Building2, Mail, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
-import EmptyState from '@/components/ui/EmptyState'
-import Spinner from '@/components/ui/Spinner'
-import DropdownMenu from '@/components/ui/DropdownMenu'
 import DownloadPdfButton from '@/components/ui/DownloadPdfButton'
-import ConfirmDialog from '@/components/ui/ConfirmDialog'
-import { Table, THead, TR, TH, TD } from '@/components/ui/Table'
-import { useDisclosure } from '@/hooks/useDisclosure'
-import { useDebounce } from '@/hooks/useDebounce'
-import { useToast } from '@/context/ToastContext'
-import { formatDate } from '@/lib/format'
-import { listCustomers, deleteCustomer } from '../api'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import { SearchInput } from '@/components/ui/Input'
+import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
+import { useLoad } from '@/hooks/useLoad'
+import { useNewParam } from '@/hooks/useNewParam'
+import { useTitle, useUrlState } from '@/hooks/usePage'
+import { count, formatDate } from '@/lib/format'
+import { listCustomers } from '../api'
 import CustomerFormModal from '../components/CustomerFormModal'
+import DeleteCustomerDialog from '../components/DeleteCustomerDialog'
 
 export default function CustomersListPage() {
-  const toast = useToast()
-  const formDisc = useDisclosure()
-  const confirmDisc = useDisclosure()
-  const [items, setItems] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState(null)
-  const [deleting, setDeleting] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const debouncedSearch = useDebounce(search, 200)
+  const { data, error, loading, reload } = useLoad('customers', listCustomers)
+  const [q, setQ] = useUrlState('q')
+  const [form, setForm] = useState(null)      // null, 'new' or the customer being edited
+  const [removing, setRemoving] = useState(null)
+  useTitle('Customers')
+  useNewParam(() => setForm('new'))
 
-  useEffect(() => { document.title = 'Customers · WEDDZ PM'; load() }, [])
-
-  async function load() {
-    setLoading(true)
-    try { setItems(await listCustomers()) }
-    catch (err) { toast.error(err.message || 'Failed to load customers') }
-    finally { setLoading(false) }
-  }
-
-  const filtered = useMemo(() => {
-    const q = debouncedSearch.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(c =>
-      c.name?.toLowerCase().includes(q) ||
-      c.company?.toLowerCase().includes(q) ||
-      c.email?.toLowerCase().includes(q) ||
-      c.phone?.toLowerCase().includes(q)
-    )
-  }, [items, debouncedSearch])
-
-  function openAdd() { setEditing(null); formDisc.onOpen() }
-  function openEdit(c) { setEditing(c); formDisc.onOpen() }
-  function askDelete(c) { setDeleting(c); confirmDisc.onOpen() }
-
-  async function confirmDelete() {
-    if (!deleting) return
-    setBusy(true)
-    try {
-      await deleteCustomer(deleting.id)
-      toast.success('Customer removed')
-      setItems(arr => arr.filter(x => x.id !== deleting.id))
-      confirmDisc.onClose()
-    } catch (err) {
-      toast.error(err.message || 'Failed to delete')
-    } finally {
-      setBusy(false)
-    }
-  }
+  const shown = useMemo(() => {
+    const words = q.trim().toLowerCase()
+    return (data ?? []).filter(c => !words || [c.name, c.company, c.email, c.phone, c.address].some(v => v?.toLowerCase().includes(words)))
+  }, [data, q])
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         title="Customers"
-        description="People and companies you do work for."
-        actions={
-          <>
-            <DownloadPdfButton
-              disabled={loading || filtered.length === 0}
-              data={() => ({
-                title: 'Customers',
-                subtitle: `${filtered.length} ${filtered.length === 1 ? 'customer' : 'customers'}`,
-                columns: [
-                  { header: 'Name', dataKey: 'name' },
-                  { header: 'Company', dataKey: 'company' },
-                  { header: 'Email', dataKey: 'email' },
-                  { header: 'Phone', dataKey: 'phone' },
-                  { header: 'Added', dataKey: 'added' }
-                ],
-                rows: filtered.map(c => ({
-                  name: c.name,
-                  company: c.company || '—',
-                  email: c.email || '—',
-                  phone: c.phone || '—',
-                  added: formatDate(c.created_at)
-                }))
-              })}
-            />
-            <Button leftIcon={<Plus className="w-4 h-4" />} onClick={openAdd}>Add customer</Button>
-          </>
-        }
+        actions={<>
+          <DownloadPdfButton disabled={!shown.length} data={() => ({
+            title: 'Customers', subtitle: count(shown.length, 'customer'),
+            columns: [{ header: 'Name', dataKey: 'name' }, { header: 'Company', dataKey: 'company' }, { header: 'Email', dataKey: 'email' }, { header: 'Phone', dataKey: 'phone' }, { header: 'Added', dataKey: 'added' }],
+            rows: shown.map(c => ({ name: c.name, company: c.company || '—', email: c.email || '—', phone: c.phone || '—', added: formatDate(c.created_at) }))
+          })} />
+          <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setForm('new')}>Add customer</Button>
+        </>}
       />
-
-      <div className="flex items-center gap-3">
-        <div className="flex-1 max-w-md">
-          <Input
-            leftIcon={<Search className="w-4 h-4" />}
-            placeholder="Search by name, company, email, phone…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-        </div>
-        <div className="ml-auto text-xs text-zinc-500">
-          {filtered.length} {filtered.length === 1 ? 'customer' : 'customers'}
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="glass rounded-2xl p-12 flex items-center justify-center"><Spinner size="lg" /></div>
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title={search ? 'No matches' : 'No customers yet'}
-          description={search ? 'Try a different query.' : 'Add your first customer to get started.'}
-          action={!search && <Button leftIcon={<Plus className="w-4 h-4" />} onClick={openAdd}>Add customer</Button>}
-        />
-      ) : (
-        <div>
-          <Table>
-            <THead>
-              <TR>
-                <TH>Name</TH>
-                <TH>Company</TH>
-                <TH>Contact</TH>
-                <TH>Added</TH>
-                <TH align="right">Actions</TH>
-              </TR>
-            </THead>
-            <tbody>
-              {filtered.map(c => (
-                <TR key={c.id}>
-                  <TD>
-                    <Link to={`/customers/${c.slug}`} className="font-medium text-zinc-100 hover:text-indigo-300 transition-colors">
-                      {c.name}
-                    </Link>
-                  </TD>
-                  <TD className="text-zinc-300">
-                    {c.company ? (
-                      <span className="inline-flex items-center gap-1.5"><Building2 className="w-3.5 h-3.5 text-zinc-500" />{c.company}</span>
-                    ) : <span className="text-zinc-500">—</span>}
-                  </TD>
-                  <TD className="text-zinc-400 text-sm">
-                    {c.email && <div className="flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" />{c.email}</div>}
-                    {c.phone && <div className="text-zinc-500">{c.phone}</div>}
-                    {!c.email && !c.phone && <span className="text-zinc-500">—</span>}
-                  </TD>
-                  <TD className="text-zinc-400">{formatDate(c.created_at)}</TD>
-                  <TD align="right">
-                    <DropdownMenu
-                      trigger={
-                        <button className="p-1 rounded-md hover:bg-white/5 text-zinc-400 hover:text-zinc-200">
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
-                      }
-                      items={[
-                        { label: 'Edit', icon: Pencil, onClick: () => openEdit(c) },
-                        { separator: true },
-                        { label: 'Delete', icon: Trash2, danger: true, onClick: () => askDelete(c) }
-                      ]}
-                    />
-                  </TD>
-                </TR>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      )}
-
-      <CustomerFormModal open={formDisc.open} onClose={formDisc.onClose} customer={editing} onSaved={load} />
-      <ConfirmDialog
-        open={confirmDisc.open}
-        onClose={confirmDisc.onClose}
-        onConfirm={confirmDelete}
-        title="Delete this customer?"
-        description={deleting ? `"${deleting.name}" will be removed. Linked projects/invoices will keep their data but lose the customer link.` : ''}
-        confirmLabel="Delete"
-        loading={busy}
-      />
-    </div>
+      {error && !data ? <LoadError error={error} onRetry={reload} what="the customers" />
+        : loading ? <TableBones cols={4} />
+        : !data.length ? <EmptyState title="No customers yet" description="Add the people and companies you work for. Projects and invoices are then linked to them." action={<Button onClick={() => setForm('new')}>Add customer</Button>} />
+        : <>
+          <div className="mb-3 flex flex-wrap items-center gap-3">
+            <SearchInput value={q} onChange={setQ} placeholder="Name, company, phone…" label="Search customers" />
+            <p role="status" className="ml-auto text-sm text-soft">{q ? `${shown.length} of ${count(data.length, 'customer')}` : count(data.length, 'customer')}</p>
+          </div>
+          {!shown.length ? <EmptyState title={`Nobody matches “${q}”`} action={<Button variant="subtle" onClick={() => setQ('')}>Show all customers</Button>} /> : (
+            <Table label="Customers">
+              <THead><TH>Name</TH><TH>Company</TH><TH>Phone</TH><TH>Email</TH><TH><span className="sr-only">Actions</span></TH></THead>
+              <TBody>
+                {shown.map(c => (
+                  <TR key={c.id} to={`/customers/${c.slug}`}>
+                    <TD at="title" className="sm:min-w-[150px]"><Link to={`/customers/${c.slug}`} className="font-medium">{c.name}</Link></TD>
+                    <TD at="break">{c.company}</TD>
+                    <TD className="num">{c.phone && <a href={`tel:${c.phone.replace(/\s/g, '')}`} className="rounded text-link hover:underline">{c.phone}</a>}</TD>
+                    <TD at="break" className="[overflow-wrap:anywhere]">{c.email && <a href={`mailto:${c.email}`} className="rounded text-link hover:underline">{c.email}</a>}</TD>
+                    <TD at="end" align="right">
+                      <RowMenu label={`Actions for ${c.name}`} items={[
+                        { label: 'Edit', icon: Pencil, onClick: () => setForm(c) },
+                        { label: 'Delete…', icon: Trash2, danger: true, onClick: () => setRemoving(c) }
+                      ]} />
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          )}
+        </>}
+      <CustomerFormModal open={!!form} onClose={() => setForm(null)} customer={form === 'new' ? null : form} onSaved={reload} />
+      <DeleteCustomerDialog customer={removing} onClose={() => setRemoving(null)} onDeleted={reload} />
+    </>
   )
 }

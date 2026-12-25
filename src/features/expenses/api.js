@@ -1,91 +1,53 @@
 import { supabase } from '@/lib/supabase'
+import { fetchAll } from '@/lib/fetchAll'
+import { monthEnd, monthStart } from '@/lib/dates'
 
-// Keep in sync with the `expense_category` Postgres enum. Adding a new
-// one needs an `alter type expense_category add value '...'` migration
-// — see supabase/migrations/011_add_expense_categories.sql.
-export const EXPENSE_CATEGORIES = [
-  'Software', 'Hardware', 'Travel', 'Subcontractor', 'Marketing',
-  'Salary', 'Food', 'Office', 'Other'
-]
+const ok = ({ data, error }) => { if (error) throw error; return data }
 
-export async function listExpenses(options = {}) {
-  let q = supabase
-    .from('expenses')
-    .select('id, description, amount, category, expense_date, project_id, salary_id, receipt_url, notes, created_at, project:projects(id,name)')
-    .order('expense_date', { ascending: false })
-  if (options.category) q = q.eq('category', options.category)
-  if (options.from) q = q.gte('expense_date', options.from)
-  if (options.to)   q = q.lte('expense_date', options.to)
-  if (options.projectScope === 'general') q = q.is('project_id', null)
-  if (options.projectScope === 'project') q = q.not('project_id', 'is', null)
-  const { data, error } = await q
-  if (error) throw error
-  return data
+// The same list as the `expense_category` type in the database. A new one needs
+// `alter type expense_category add value '…'`, see supabase/migrations/011_add_expense_categories.sql.
+export const EXPENSE_CATEGORIES = ['Software', 'Hardware', 'Travel', 'Subcontractor', 'Marketing', 'Salary', 'Food', 'Office', 'Other']
+
+export const listMonthExpenses = ({ year, month }) => fetchAll(() => supabase
+  .from('expenses')
+  .select('id, description, amount, category, expense_date, project_id, salary_id, receipt_url, notes, created_at, project:projects(id,slug,name)')
+  .gte('expense_date', monthStart(year, month)).lte('expense_date', monthEnd(year, month))
+  .order('expense_date', { ascending: false }).order('created_at', { ascending: false }).order('id'))
+
+/** What people wrote before, newest first: typing it again is quicker with a suggestion. */
+export async function recentDescriptions() {
+  const rows = ok(await supabase.from('expenses').select('description, category').is('salary_id', null).order('created_at', { ascending: false }).limit(200))
+  return [...new Map(rows.map(r => [r.description.trim().toLowerCase(), r])).values()].slice(0, 60)
 }
 
-export async function getExpense(id) {
-  const { data, error } = await supabase
-    .from('expenses').select('*').eq('id', id).single()
-  if (error) throw error
-  return data
-}
+const BUCKET = 'invoice-receipts'
+const removeReceipt = path => path && supabase.storage.from(BUCKET).remove([path]).catch(() => {})
 
-export async function createExpense(payload) {
+async function putReceipt(file) {
   const { data: { user } } = await supabase.auth.getUser()
-  const { data, error } = await supabase
-    .from('expenses')
-    .insert({ ...payload, created_by: user?.id })
-    .select()
-    .single()
-  if (error) throw error
-  return data
-}
-
-export async function updateExpense(id, updates) {
-  const { data, error } = await supabase
-    .from('expenses').update(updates).eq('id', id).select().single()
-  if (error) throw error
-  return data
-}
-
-export async function deleteExpense(id) {
-  const { error } = await supabase.from('expenses').delete().eq('id', id)
-  if (error) throw error
-}
-
-/** Aggregate summaries for a month: total + per-category breakdown */
-export async function monthlySummary(year, month) {
-  const from = `${year}-${String(month).padStart(2, '0')}-01`
-  const next = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`
-  const { data, error } = await supabase
-    .from('expenses')
-    .select('amount, category')
-    .gte('expense_date', from)
-    .lt('expense_date', next)
-  if (error) throw error
-  const total = data.reduce((s, r) => s + Number(r.amount ?? 0), 0)
-  const byCategory = {}
-  for (const r of data) {
-    byCategory[r.category] = (byCategory[r.category] ?? 0) + Number(r.amount ?? 0)
-  }
-  return { total, byCategory, count: data.length }
-}
-
-/** Upload a receipt file to invoice-receipts bucket. Returns the storage path. */
-export async function uploadReceipt(expenseId, file) {
-  const ext = file.name.split('.').pop()
-  const path = `expenses/${expenseId}/${Date.now()}.${ext}`
-  const { error } = await supabase.storage
-    .from('invoice-receipts')
-    .upload(path, file, { contentType: file.type, upsert: false })
+  const path = `expenses/${user.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false })
   if (error) throw error
   return path
 }
 
-export async function getReceiptUrl(path) {
-  const { data, error } = await supabase.storage
-    .from('invoice-receipts')
-    .createSignedUrl(path, 60 * 60) // 1 hour
-  if (error) throw error
-  return data.signedUrl
+/** receipt: a File puts it there, null takes the old one away, undefined leaves it as it is. */
+export async function saveExpense(before, values, receipt) {
+  const path = receipt ? await putReceipt(receipt) : undefined
+  const row = { ...values, ...(receipt !== undefined && { receipt_url: path ?? null }) }
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+    const saved = ok(before
+      ? await supabase.from('expenses').update(row).eq('id', before.id).select().single()
+      : await supabase.from('expenses').insert({ ...row, created_by: user?.id }).select().single())
+    if (before && receipt !== undefined) await removeReceipt(before.receipt_url)
+    return saved
+  } catch (err) { await removeReceipt(path); throw err }
 }
+
+export async function deleteExpense(expense) {
+  ok(await supabase.from('expenses').delete().eq('id', expense.id))
+  await removeReceipt(expense.receipt_url)
+}
+
+export const getReceiptUrl = async path => ok(await supabase.storage.from(BUCKET).createSignedUrl(path, 3600)).signedUrl

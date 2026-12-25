@@ -1,78 +1,53 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { createContext, useContext, useMemo } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
-import { useToast } from '@/context/ToastContext'
+import { STOCK_PLACES } from '@/components/layout/nav'
+import PageBones from '@/components/layout/PageBones'
+import { LoadError } from '@/components/ui/EmptyState'
+import { useGlide } from '@/hooks/useGlide'
+import { useLoad } from '@/hooks/useLoad'
 import { cn } from '@/lib/cn'
 import * as api from '../api'
 import { stockFromRows } from '../lib/stock'
 
 const InventoryContext = createContext(null)
 
-export function useInventory() {
-  return useContext(InventoryContext)
-}
+/** { products, locations, clients, stock, reload, can }. The pages of Inventory show only once it is loaded. */
+export const useInventory = () => useContext(InventoryContext)
 
-export function usePermissions() {
-  const { role } = useAuth()
-  return useMemo(() => ({
-    role,
-    finance: role === 'super_admin' || role === 'member',
-    manage: role === 'super_admin' || role === 'inventory',
-    admin: role === 'super_admin'
-  }), [role])
+async function load() {
+  const [products, locations, clients, rows] = await Promise.all([api.listProducts(), api.listLocations(), api.listClients(), api.getStock()])
+  return { products, locations, clients, stock: stockFromRows(rows) }
 }
 
 export default function InventoryLayout() {
-  const toast = useToast()
-  const can = usePermissions()
-  const [state, setState] = useState({ products: [], locations: [], clients: [], stock: new Map(), loading: true })
-
-  const reload = useCallback(async () => {
-    try {
-      const [products, locations, clients, stockRows] = await Promise.all([
-        api.listProducts(), api.listLocations(), api.listClients(), api.getStock()
-      ])
-      setState({ products, locations, clients, stock: stockFromRows(stockRows), loading: false })
-    } catch (err) {
-      toast.error(err.message || 'Failed to load inventory')
-      setState(s => ({ ...s, loading: false }))
-    }
-  }, [toast])
-
-  useEffect(() => { reload() }, [reload])
-
-  const value = useMemo(() => ({ ...state, reload, can }), [state, reload, can])
-
-  const tabs = [
-    { to: '/inventory', label: 'Stock', end: true },
-    { to: '/inventory/deployments', label: 'Deployments' },
-    { to: '/inventory/movements', label: 'Movements' },
-    { to: '/inventory/documents', label: can.finance ? 'Documents' : 'Delivery notes' },
-    { to: '/inventory/products', label: 'Products' },
-    { to: '/inventory/locations', label: 'Locations' },
-    { to: '/inventory/reconciliation', label: 'Reconciliation' }
-  ]
-
+  const { role } = useAuth()
+  const { data, error, reload } = useLoad('inventory', load)
+  const value = useMemo(() => data && {
+    ...data, reload,
+    // money, prices and products, corrections: the database checks the same
+    can: { finance: role === 'super_admin' || role === 'member', manage: role === 'super_admin' || role === 'inventory', admin: role === 'super_admin' }
+  }, [data, reload, role])
   return (
-    <InventoryContext.Provider value={value}>
-      <div className="space-y-6">
-        <nav className="flex items-center gap-1 border-b border-white/10 overflow-x-auto -mx-1 px-1">
-          {tabs.map(t => (
-            <NavLink
-              key={t.to}
-              to={t.to}
-              end={t.end}
-              className={({ isActive }) => cn(
-                'relative px-3.5 py-2.5 text-sm font-medium whitespace-nowrap -mb-px border-b-2 transition-colors',
-                isActive ? 'text-zinc-100 border-indigo-400' : 'text-zinc-400 hover:text-zinc-200 border-transparent'
-              )}
-            >
-              {t.label}
-            </NavLink>
-          ))}
-        </nav>
-        <Outlet />
+    <>
+      {role !== 'inventory' && <Places />}
+      {error && !data ? <LoadError error={error} onRetry={reload} what="Inventory" /> : !value ? <PageBones /> : <InventoryContext.Provider value={value}><Outlet /></InventoryContext.Provider>}
+    </>
+  )
+}
+
+/** An inventory-only account has these places in its main menu instead. */
+function Places() {
+  const { pathname } = useLocation()
+  const row = useGlide(pathname, '[aria-current="page"]')
+  return (
+    <nav aria-label="Inventory" className="scroll-calm -mx-4 -mt-2 mb-6 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0" style={{ scrollbarWidth: 'none' }}>
+      <div ref={row} className="relative flex w-max gap-1">
+        {STOCK_PLACES.map(p => (
+          <NavLink key={p.to} to={p.to} end={p.end} className={({ isActive }) => cn('flex h-10 items-center whitespace-nowrap rounded px-2.5 font-medium transition-colors focus-visible:[outline-offset:-3px]', isActive ? 'text-ink' : 'text-soft hover:text-ink')}>{p.label}</NavLink>
+        ))}
+        <span aria-hidden="true" className="glide inset-x-0 bottom-0 h-0.5 [--glide-r:0px] [--glide:rgb(var(--accent))]" />
       </div>
-    </InventoryContext.Provider>
+    </nav>
   )
 }

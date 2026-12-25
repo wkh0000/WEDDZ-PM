@@ -1,137 +1,59 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
-import Input from '@/components/ui/Input'
-import Textarea from '@/components/ui/Textarea'
-import Select from '@/components/ui/Select'
+import { useId, useState } from 'react'
 import Button from '@/components/ui/Button'
-import { createExpense, updateExpense, EXPENSE_CATEGORIES } from '../api'
+import FilePicker from '@/components/ui/FilePicker'
+import FormModal from '@/components/ui/FormModal'
+import Input from '@/components/ui/Input'
+import Select from '@/components/ui/Select'
+import Textarea from '@/components/ui/Textarea'
+import { orNull, useForm } from '@/hooks/useForm'
+import { useLoad } from '@/hooks/useLoad'
 import { useToast } from '@/context/ToastContext'
+import { today } from '@/lib/dates'
+import { formatLKR } from '@/lib/format'
 import { listProjects } from '@/features/projects/api'
+import { EXPENSE_CATEGORIES, recentDescriptions, saveExpense } from '../api'
 
-export default function ExpenseFormModal({ open, onClose, expense, defaultProjectId, onSaved }) {
+export default function ExpenseFormModal({ open, onClose, expense, projectId, day, onSaved }) {
   const toast = useToast()
-  const isEdit = !!expense
-  const [form, setForm] = useState(empty())
-  const [projects, setProjects] = useState([])
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
+  const list = useId()
+  const { data: projects = [] } = useLoad('projects', listProjects)
+  const { data: earlier = [] } = useLoad('expenses:words', recentDescriptions)
+  const f = useForm(open, () => ({
+    description: expense?.description ?? '', amount: expense ? String(Number(expense.amount)) : '', category: expense?.category ?? 'Other', expense_date: expense?.expense_date ?? day ?? today(),
+    project_id: expense?.project_id ?? projectId ?? '', notes: expense?.notes ?? '', file: ''
+  }))
+  const [receipt, setReceipt] = useState(undefined)
+  const [seen, setSeen] = useState(open)
+  if (seen !== open) { setSeen(open); if (open) setReceipt(undefined) }
 
-  useEffect(() => {
-    if (!open) return
-    listProjects().then(setProjects).catch(() => setProjects([]))
-    setErrors({})
-    if (expense) {
-      setForm({
-        description: expense.description ?? '',
-        amount: expense.amount ?? '',
-        category: expense.category ?? 'Other',
-        expense_date: expense.expense_date ?? today(),
-        project_id: expense.project_id ?? '',
-        notes: expense.notes ?? ''
-      })
-    } else {
-      setForm({ ...empty(), project_id: defaultProjectId ?? '', expense_date: today() })
-    }
-  }, [open, expense, defaultProjectId])
-
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.description?.trim()) errs.description = 'Description is required'
-    if (form.amount === '' || Number.isNaN(Number(form.amount))) errs.amount = 'Amount is required'
-    else if (Number(form.amount) < 0) errs.amount = 'Must be ≥ 0'
-    if (!form.category) errs.category = 'Category is required'
-    if (!form.expense_date) errs.expense_date = 'Date is required'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-
-    setSubmitting(true)
-    try {
-      const payload = {
-        description: form.description.trim(),
-        amount: Number(form.amount),
-        category: form.category,
-        expense_date: form.expense_date,
-        project_id: form.project_id || null,
-        notes: form.notes?.trim() || null
-      }
-      const saved = isEdit
-        ? await updateExpense(expense.id, payload)
-        : await createExpense(payload)
-      toast.success(isEdit ? 'Expense updated' : 'Expense added')
+  const save = () => f.submit(
+    v => ({ description: !v.description.trim() && 'What was it for?', amount: !(Number(v.amount) > 0) && 'How much was it?', expense_date: !v.expense_date && 'Which day was it?' }),
+    async v => {
+      const saved = await saveExpense(expense, { description: v.description.trim(), amount: Number(v.amount), category: v.category, expense_date: v.expense_date, project_id: v.project_id || null, notes: orNull(v.notes) }, receipt)
+      toast.success(expense ? 'Expense saved.' : `${formatLKR(saved.amount)} for “${saved.description}” is added.`)
       onSaved?.(saved)
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
+    }, 'The expense was not saved.')
 
+  /** The same thing as before is nearly always in the same category. */
+  function describe(e) {
+    const text = e.target.value, known = earlier.find(x => x.description.trim().toLowerCase() === text.trim().toLowerCase())
+    f.set(v => ({ description: text, category: known && v.category === 'Other' ? known.category : v.category }))
+  }
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Expense' : 'New Expense'}
-      width="lg"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Add expense'}</Button>
-        </>
-      }
-    >
-      <form onSubmit={onSubmit} className="space-y-4">
-        <Input
-          label="Description *"
-          value={form.description}
-          onChange={set('description')}
-          error={errors.description}
-          placeholder="e.g. Notion subscription · April"
-          autoFocus
-        />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Input
-            label="Amount (LKR) *"
-            type="number" step="0.01" min="0"
-            prefix="LKR"
-            value={form.amount}
-            onChange={set('amount')}
-            error={errors.amount}
-            placeholder="0.00"
-          />
-          <Select
-            label="Category *"
-            value={form.category}
-            onChange={set('category')}
-            error={errors.category}
-            options={EXPENSE_CATEGORIES.map(c => ({ value: c, label: c }))}
-          />
-          <Input
-            label="Date *"
-            type="date"
-            value={form.expense_date}
-            onChange={set('expense_date')}
-            error={errors.expense_date}
-          />
-        </div>
-        <Select
-          label="Project (optional)"
-          value={form.project_id ?? ''}
-          onChange={set('project_id')}
-          placeholder="General (not linked to a project)"
-          options={projects.map(p => ({ value: p.id, label: p.name }))}
-          hint="Leave blank for general/admin expenses."
-        />
-        <Textarea label="Notes" value={form.notes} onChange={set('notes')} rows={3} placeholder="Optional context" />
-      </form>
-    </Modal>
+    <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title={expense ? 'Edit expense' : 'Add expense'} submitLabel={expense ? 'Save' : 'Add expense'} width="lg">
+      <Input label="What for" list={list} {...f.field('description')} onChange={describe} />
+      <datalist id={list}>{earlier.map(x => <option key={x.description} value={x.description} />)}</datalist>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Amount" type="number" min={0} step="0.01" prefix="LKR" placeholder="0.00" {...f.field('amount')} />
+        <Select label="Category" options={EXPENSE_CATEGORIES.filter(c => c !== 'Salary' || expense?.category === 'Salary')} {...f.field('category')} />
+        <Input label="Day" type="date" required {...f.field('expense_date')} />
+      </div>
+      <Select label="Project" optional placeholder="None, for the company" options={projects.map(p => ({ value: p.id, label: p.name }))} {...f.field('project_id')} />
+      {expense?.receipt_url && receipt === undefined
+        ? <div className="flex items-center gap-2"><span className="text-sm">There is a receipt.</span><Button size="sm" variant="ghost" onClick={() => { setReceipt(null); f.set({ file: '-' }) }}>Replace or remove</Button></div>
+        : <FilePicker label="Receipt" optional accept="image/*,application/pdf" file={receipt} onPick={x => { setReceipt(x); f.set({ file: x?.name ?? '' }) }} hint="A photo or a PDF, up to 10 MB." />}
+      <Textarea label="Notes" optional rows={2} {...f.field('notes')} />
+    </FormModal>
   )
 }
-
-function empty() {
-  return { description: '', amount: '', category: 'Other', expense_date: '', project_id: '', notes: '' }
-}
-function today() { return new Date().toISOString().slice(0, 10) }

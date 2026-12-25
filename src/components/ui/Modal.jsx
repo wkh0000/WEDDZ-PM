@@ -1,87 +1,51 @@
-import { useEffect } from 'react'
+import { useId } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { useDialog } from '@/hooks/useDialog'
+import { usePresence } from '@/hooks/usePresence'
+import { useMedia } from '@/hooks/useMedia'
+import { IconButton } from './Button'
 
-const widths = {
-  sm: 'max-w-sm',
-  md: 'max-w-md',
-  lg: 'max-w-2xl',
-  xl: 'max-w-4xl',
-  full: 'max-w-6xl'
+const widths = { sm: 'sm:max-w-[420px]', md: 'sm:max-w-[520px]', lg: 'sm:max-w-[720px]', xl: 'sm:max-w-[920px]', full: 'sm:max-w-[1120px]' }
+
+/**
+ * A question or a form over the page. On a phone it comes up from the bottom. Escape and a press outside close it,
+ * unless closeOnBackdrop is off (forms with typed text), then only Escape, Cancel and the cross do.
+ */
+export default function Modal({ open, onClose, ...rest }) {
+  const [show, closing, content] = usePresence(open, rest)
+  return show ? createPortal(<Dialog open={open} closing={closing} onClose={onClose} {...content} />, document.body) : null
 }
 
-export default function Modal({
-  open,
-  onClose,
-  title,
-  description,
-  children,
-  footer,
-  width = 'md',
-  closeOnBackdrop = true
-}) {
-  useEffect(() => {
-    if (!open) return
-    function onKey(e) { if (e.key === 'Escape') onClose?.() }
-    document.addEventListener('keydown', onKey)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-    }
-  }, [open, onClose])
-
-  return createPortal(
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6">
-          <motion.div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={() => closeOnBackdrop && onClose?.()}
-          />
-          <motion.div
-            className={cn(
-              'relative w-full glass-strong rounded-t-2xl sm:rounded-2xl shadow-glow border border-white/15 max-h-[92vh] flex flex-col',
-              widths[width]
-            )}
-            initial={{ opacity: 0, scale: 0.97, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 16 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            role="dialog"
-            aria-modal="true"
-          >
-            {(title || onClose) && (
-              <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-white/10">
-                <div>
-                  {title && <h2 className="text-lg font-semibold text-zinc-100">{title}</h2>}
-                  {description && <p className="text-sm text-zinc-400 mt-0.5">{description}</p>}
-                </div>
-                {onClose && (
-                  <button
-                    onClick={onClose}
-                    className="text-zinc-400 hover:text-zinc-200 transition-colors p-1 -m-1 rounded-md"
-                    aria-label="Close"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="px-6 py-5 overflow-y-auto flex-1">{children}</div>
-            {footer && (
-              <div className="px-6 py-4 border-t border-white/10 flex items-center justify-end gap-2">
-                {footer}
-              </div>
-            )}
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>,
-    document.body
+function Dialog({ open, closing, onClose, title, description, children, footer, width = 'md', closeOnBackdrop = true, role = 'dialog' }) {
+  const ref = useDialog(open, onClose)
+  const id = useId()
+  const phone = useMedia('(max-width: 639px)')
+  const state = closing ? '' : undefined
+  return (
+    <div className="fixed inset-0 z-dialog flex items-end justify-center sm:items-center sm:p-6">
+      <div className="shade absolute inset-0" data-closing={state} onClick={() => closeOnBackdrop && onClose?.()} />
+      <div
+        ref={ref} role={role} aria-modal="true" aria-labelledby={title ? id : undefined} aria-describedby={description ? `${id}-d` : undefined} tabIndex={-1} data-closing={state}
+        className={cn(phone ? 'sheet' : 'dialog', 'relative flex max-h-[calc(100dvh-20px)] w-full flex-col rounded-t-xl bg-raised shadow-dialog outline-none sm:max-h-[calc(100dvh-48px)] sm:rounded-xl', widths[width])}
+      >
+        {title && (
+          <header className="flex shrink-0 items-start gap-3 px-5 pb-3 pt-4 sm:px-6 sm:pt-5">
+            <div className="min-w-0 flex-1">
+              <h2 id={id} className="text-lg font-semibold">{title}</h2>
+              {description && <p id={`${id}-d`} className="mt-1 text-soft">{description}</p>}
+            </div>
+            {onClose && <IconButton icon={X} label="Close" onClick={onClose} className="-mr-2" />}
+          </header>
+        )}
+        {children && <div className="scroll-calm min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1 sm:px-6">{children}</div>}
+        {footer && (
+          <footer className="pb-safe flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-5 pt-3 [--pb:12px] max-sm:[&>.btn]:flex-1 sm:px-6">
+            {footer}
+          </footer>
+        )}
+      </div>
+    </div>
   )
 }

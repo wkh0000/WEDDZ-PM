@@ -1,14 +1,9 @@
 import { supabase } from '@/lib/supabase'
 import { generateUniqueSlug } from '@/lib/slug'
+import { fetchAll } from '@/lib/fetchAll'
 
-export async function listCustomers() {
-  const { data, error } = await supabase
-    .from('customers')
-    .select('*')
-    .order('created_at', { ascending: false })
-  if (error) throw error
-  return data
-}
+export const listCustomers = () =>
+  fetchAll(() => supabase.from('customers').select('*').order('created_at', { ascending: false }).order('id'))
 
 export async function getCustomer(id) {
   const { data, error } = await supabase

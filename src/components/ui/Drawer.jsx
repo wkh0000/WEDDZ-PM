@@ -1,83 +1,35 @@
-import { useEffect } from 'react'
+import { useId } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { useDialog } from '@/hooks/useDialog'
+import { usePresence } from '@/hooks/usePresence'
+import { IconButton } from './Button'
 
-const widths = {
-  sm: 'sm:max-w-sm',
-  md: 'sm:max-w-md',
-  lg: 'sm:max-w-2xl',
-  xl: 'sm:max-w-3xl'
+const widths = { sm: 'sm:max-w-sm', md: 'sm:max-w-md', lg: 'sm:max-w-[680px]', xl: 'sm:max-w-3xl' }
+
+/** One thing in detail, from the right, while the page behind stays where it was. */
+export default function Drawer({ open, onClose, ...rest }) {
+  const [show, closing, content] = usePresence(open, rest, 260)
+  return show ? createPortal(<Panel open={open} closing={closing} onClose={onClose} {...content} />, document.body) : null
 }
 
-export default function Drawer({
-  open,
-  onClose,
-  title,
-  children,
-  footer,
-  width = 'md',
-  closeOnBackdrop = true
-}) {
-  useEffect(() => {
-    if (!open) return
-    function onKey(e) { if (e.key === 'Escape') onClose?.() }
-    document.addEventListener('keydown', onKey)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-    }
-  }, [open, onClose])
-
-  return createPortal(
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50">
-          <motion.div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={() => closeOnBackdrop && onClose?.()}
-          />
-          <motion.div
-            className={cn(
-              'absolute right-0 top-0 bottom-0 w-full bg-zinc-950 border-l border-white/10',
-              'flex flex-col shadow-2xl',
-              widths[width]
-            )}
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.25, ease: 'easeOut' }}
-            role="dialog"
-            aria-modal="true"
-          >
-            {(title || onClose) && (
-              <div className="flex items-center justify-between px-6 h-14 border-b border-white/10 shrink-0">
-                {title && <h2 className="text-base font-semibold text-zinc-100">{title}</h2>}
-                {onClose && (
-                  <button
-                    onClick={onClose}
-                    className="text-zinc-400 hover:text-zinc-200 transition-colors p-1 -m-1 rounded-md"
-                    aria-label="Close"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="flex-1 overflow-y-auto">{children}</div>
-            {footer && (
-              <div className="px-6 py-4 border-t border-white/10 flex items-center justify-end gap-2 shrink-0">
-                {footer}
-              </div>
-            )}
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>,
-    document.body
+function Panel({ open, closing, onClose, title, children, footer, actions, bodyRef, width = 'md' }) {
+  const ref = useDialog(open, onClose, { field: false })
+  const id = useId()
+  const state = closing ? '' : undefined
+  return (
+    <div className="fixed inset-0 z-dialog overflow-hidden">
+      <div className="shade absolute inset-0" data-closing={state} onClick={onClose} />
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} data-closing={state} className={cn('drawer absolute inset-y-0 right-0 flex w-full flex-col bg-raised shadow-dialog outline-none', widths[width])}>
+        <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line pl-5 pr-3">
+          <h2 id={id} className="min-w-0 flex-1 truncate text-md font-semibold">{title}</h2>
+          {actions}
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </header>
+        <div ref={bodyRef} className="scroll-calm min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {footer && <footer className="pb-safe flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 pt-3 [--pb:12px]">{footer}</footer>}
+      </div>
+    </div>
   )
 }

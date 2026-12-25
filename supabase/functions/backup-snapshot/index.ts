@@ -9,8 +9,7 @@
 //
 // Output formats:
 //   • SQL — `weddz-pm-backup-<ts>.sql` — INSERT statements wrapped in a
-//     transaction, ordered by FK dependencies. Restore is one psql
-//     command. **Default for emails — it's smaller AND more useful for
+//     transaction. Restore is one psql command, and it can be repeated. **Default for emails — it's smaller AND more useful for
 //     recovery than JSON.**
 //   • JSON — `weddz-pm-backup-<ts>.json` — pretty-printed dump of every
 //     row, easy to diff and inspect manually.
@@ -34,11 +33,8 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
-// Order matters for SQL restore: parents before children so FK constraints
-// are satisfied. Wrapped in BEGIN/COMMIT in the dump.
-// `salary_advances` (mig 010) references employees + salaries + expenses,
-// so it sits after all three. `task_assignees` (mig 008) references
-// tasks + profiles, so it sits after tasks.
+// Every table with business data. A new table has to be added here, or it is missing from the backup:
+// scripts/local/backup-test.mjs compares this list with the database and restores a copy to prove it works.
 const TABLES = [
   'profiles', 'org_counters',
   'customers', 'projects', 'project_updates',
@@ -46,14 +42,28 @@ const TABLES = [
   'invoices', 'invoice_items', 'expenses',
   'employees', 'salaries', 'salary_advances',
   'task_columns', 'task_labels', 'tasks', 'task_label_assignments', 'task_assignees',
-  'task_checklist_items', 'task_comments', 'task_attachments', 'task_activity'
+  'task_checklist_items', 'task_comments', 'task_attachments', 'task_activity',
+  'inv_clients', 'inv_products', 'inv_locations', 'inv_deployments', 'inv_documents', 'inv_document_versions',
+  'inv_serials', 'inv_movements', 'inv_movement_serials', 'inv_payments', 'inv_doc_counters', 'inv_count_sheets'
 ]
+
+// Tables without an `id`. Reading page by page needs a fixed order.
+const KEYS: Record<string, string[]> = {
+  task_label_assignments: ['task_id', 'label_id'], task_assignees: ['task_id', 'profile_id'],
+  inv_movement_serials: ['movement_id', 'serial_id'], inv_doc_counters: ['client_id', 'type']
+}
+
+// Lists that are Postgres arrays. All other lists are jsonb.
+const ARRAYS: Record<string, string> = {
+  'inv_deployments.site_ids': 'uuid[]', 'inv_documents.site_ids': 'uuid[]', 'inv_documents.replaces_ids': 'uuid[]', 'inv_documents.source_dn_ids': 'uuid[]'
+}
 
 type Format = 'json' | 'sql' | 'both'
 
 /** Encode a JS value as a PostgreSQL literal for an INSERT VALUES clause. */
-function toSqlLiteral(v: unknown): string {
+function toSqlLiteral(v: unknown, arrayType?: string): string {
   if (v === null || v === undefined) return 'NULL'
+  if (arrayType && Array.isArray(v)) return `ARRAY[${v.map(x => toSqlLiteral(x)).join(', ')}]::${arrayType}`
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL'
   if (typeof v === 'bigint') return v.toString()
@@ -74,12 +84,16 @@ function toSqlDump(snapshot: { generated_at: string; triggered_by: string; table
   lines.push(`-- Generated: ${snapshot.generated_at}`)
   lines.push(`-- Triggered by: ${snapshot.triggered_by}`)
   lines.push('--')
-  lines.push('-- Restore: replay top-to-bottom into an empty schema. To restore')
-  lines.push('-- into a populated DB without dropping FKs, prepend:')
-  lines.push("--   SET session_replication_role = 'replica';")
+  lines.push('-- Restore: run all migrations in the database, then this whole file')
+  lines.push('-- (psql -f, or paste it into the SQL editor). Rows that are there already')
+  lines.push('-- stay as they are, so it can also bring back only what was lost.')
+  lines.push('-- Not in here: sign-ins and uploaded files. Supabase keeps those.')
   lines.push('-- ============================================================')
   lines.push('')
   lines.push('BEGIN;')
+  lines.push('-- No triggers and no foreign key checks while the rows go in: the stock')
+  lines.push('-- rules would otherwise check every old movement again.')
+  lines.push("SET LOCAL session_replication_role = 'replica';")
   lines.push('')
   for (const t of TABLES) {
     const rows = snapshot.tables[t] ?? []
@@ -90,10 +104,12 @@ function toSqlDump(snapshot: { generated_at: string; triggered_by: string; table
     }
     const cols = Object.keys(rows[0])
     const colList = cols.map(c => `"${c}"`).join(', ')
+    // The migrations make the row with the last invoice number, so that one is brought up to date.
+    const again = t === 'org_counters' ? 'ON CONFLICT (id) DO UPDATE SET invoice_seq = greatest(org_counters.invoice_seq, excluded.invoice_seq)' : 'ON CONFLICT DO NOTHING'
     lines.push(`-- ${t}: ${rows.length} row${rows.length === 1 ? '' : 's'}`)
     for (const row of rows) {
-      const vals = cols.map(c => toSqlLiteral((row as any)[c])).join(', ')
-      lines.push(`INSERT INTO public."${t}" (${colList}) VALUES (${vals});`)
+      const vals = cols.map(c => toSqlLiteral((row as any)[c], ARRAYS[`${t}.${c}`])).join(', ')
+      lines.push(`INSERT INTO public."${t}" (${colList}) VALUES (${vals}) ${again};`)
     }
     lines.push('')
   }
@@ -102,6 +118,19 @@ function toSqlDump(snapshot: { generated_at: string; triggered_by: string; table
 }
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
+
+/** Supabase gives at most 1000 rows at a time and does not say that there were more. */
+async function readAll(db: any, table: string): Promise<any[]> {
+  const rows: any[] = []
+  for (;;) {
+    let q = db.from(table).select('*')
+    for (const k of KEYS[table] ?? ['id']) q = q.order(k)
+    const { data, error } = await q.range(rows.length, rows.length + 999)
+    if (error) throw new Error(`Failed reading ${table}: ${error.message}`)
+    rows.push(...data)
+    if (data.length < 1000) return rows
+  }
+}
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -157,13 +186,14 @@ serve(async (req) => {
     tables: {} as Record<string, any[]>
   }
 
-  for (const t of TABLES) {
-    const { data, error } = await admin.from(t).select('*')
-    if (error) {
-      return json({ error: `Failed reading ${t}: ${error.message}` }, 500)
+  try {
+    for (const t of TABLES) {
+      snapshot.tables[t] = await readAll(admin, t)
+      snapshot.counts[t] = snapshot.tables[t].length
     }
-    snapshot.tables[t] = data ?? []
-    snapshot.counts[t] = data?.length ?? 0
+  } catch (err) {
+    // Rather no backup than one with a hole in it that nobody notices.
+    return json({ error: (err as Error).message }, 500)
   }
 
   const stem = `weddz-pm-backup-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`
@@ -202,7 +232,7 @@ serve(async (req) => {
 
   const formatLabel = format === 'both' ? 'JSON + SQL' : format.toUpperCase()
   const restoreHint = wantSql
-    ? `Restore the <code>.sql</code> file directly with <code>psql</code> against an empty schema (it's wrapped in <code>BEGIN/COMMIT</code>).`
+    ? `To put it back: run all migrations, then this <code>.sql</code> file with <code>psql</code> or in the SQL editor.`
     : `Restore by replaying inserts in dependency order.`
 
   const html = `

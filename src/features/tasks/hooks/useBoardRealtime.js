@@ -1,34 +1,28 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 
 /**
- * Subscribe to realtime changes on tasks + columns + assignees for the
- * given project. Calls onChange() with no arguments when anything
- * relevant changes; the consumer reloads the board.
- *
- * Note on `task_assignees`: the join table doesn't carry `project_id`,
- * so we can't filter server-side. We accept the small over-fetch
- * (firing on any assignee change for any project) — it keeps the
- * subscription simple and the reload is cheap (one query per project).
+ * Loads the board again when somebody else changes it. A move alone writes several rows, so it waits
+ * for a quiet moment; while `busy` (a card is in the air) it waits until the card is down.
  */
-export function useBoardRealtime(projectId, onChange) {
+export function useBoardRealtime(projectId, reload, busy) {
+  const now = useRef({})
+  now.current.reload = reload
+  useEffect(() => {
+    now.current.busy = busy
+    if (!busy && now.current.missed) { now.current.missed = false; reload() }
+  }, [busy, reload])
   useEffect(() => {
     if (!projectId) return
-    const channel = supabase
-      .channel(`board:${projectId}`)
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'tasks',          filter: `project_id=eq.${projectId}` },
-        () => onChange?.()
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'task_columns',   filter: `project_id=eq.${projectId}` },
-        () => onChange?.()
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'task_assignees' },
-        () => onChange?.()
-      )
-      .subscribe()
-    return () => { supabase.removeChannel(channel) }
-  }, [projectId, onChange])
+    let timer
+    const later = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => { if (now.current.busy) now.current.missed = true; else now.current.reload() }, 400)
+    }
+    const of = (table, filter) => ({ event: '*', schema: 'public', table, ...(filter && { filter: `project_id=eq.${projectId}` }) })
+    // task_assignees has no project, so changes in other projects arrive as well. That costs one more loading.
+    const channel = supabase.channel(`board:${projectId}`)
+      .on('postgres_changes', of('tasks', true), later).on('postgres_changes', of('task_columns', true), later).on('postgres_changes', of('task_assignees'), later).subscribe()
+    return () => { clearTimeout(timer); supabase.removeChannel(channel) }
+  }, [projectId])
 }

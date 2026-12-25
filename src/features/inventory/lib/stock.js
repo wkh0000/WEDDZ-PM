@@ -3,13 +3,13 @@
 // these mirror them so the UI can explain problems before posting.
 
 export const MOVEMENT_TYPES = {
-  OPENING:             { label: 'Opening stock',      from: [],                   to: ['office', 'vehicle'], admin: true },
-  PURCHASE:            { label: 'Purchase',           from: [],                   to: ['office'],            manage: true },
-  TRANSFER_TO_VEHICLE: { label: 'Loaded on vehicle',  from: ['office'],           to: ['vehicle'] },
-  RETURN_TO_OFFICE:    { label: 'Returned to office', from: ['vehicle'],          to: ['office'] },
-  DELIVERED_TO_SITE:   { label: 'Delivered to site',  from: ['office', 'vehicle'], to: ['site'] },
-  ADJUSTMENT:          { label: 'Adjustment',         admin: true, reason: true },
-  DAMAGED:             { label: 'Damaged / written off', from: ['office', 'vehicle'], to: [], admin: true, reason: true }
+  PURCHASE:            { label: 'Bought',               from: [],                    to: ['office'],            manage: true },
+  TRANSFER_TO_VEHICLE: { label: 'Loaded on a vehicle',  from: ['office'],            to: ['vehicle'] },
+  DELIVERED_TO_SITE:   { label: 'Delivered',            from: ['office', 'vehicle'], to: ['site'] },
+  RETURN_TO_OFFICE:    { label: 'Back in the office',   from: ['vehicle'],           to: ['office'] },
+  ADJUSTMENT:          { label: 'Correction',           admin: true, reason: true },
+  DAMAGED:             { label: 'Damaged or lost',      from: ['office', 'vehicle'], to: [], admin: true, reason: true },
+  OPENING:             { label: 'First stock',          from: [],                    to: ['office', 'vehicle'], admin: true }
 }
 
 const key = (productId, locationId) => `${productId}|${locationId}`
@@ -153,4 +153,15 @@ export function splitPaid(invoice, payments) {
     softwareBalance: r(Number(invoice.software_total) - sw),
     hardwareBalance: r(Number(invoice.hardware_total) - hw)
   }
+}
+
+/** What of a plan is not on the vehicle yet: [{ product_id, qty }]. loaded: Map(product → qty) */
+export function stillToLoad(plan, loaded) {
+  return plan.map(l => ({ product_id: l.product_id, qty: Math.max(0, (Number(l.qty) || 0) - (loaded.get(l.product_id) ?? 0)) })).filter(l => l.qty > 0)
+}
+
+/** Corrections that make the ledger agree with a count: [{ product_id, qty, from_location_id, to_location_id }]. counts: [{ product_id, counted }] */
+export function corrections(stock, locationId, counts) {
+  return counts.map(({ product_id, counted }) => ({ product_id, diff: counted - onHand(stock, product_id, locationId) })).filter(c => c.diff !== 0)
+    .map(({ product_id, diff }) => ({ product_id, qty: Math.abs(diff), from_location_id: diff < 0 ? locationId : null, to_location_id: diff > 0 ? locationId : null }))
 }

@@ -1,467 +1,248 @@
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { Link, useParams, useNavigate } from 'react-router-dom'
-import {
-  DndContext, DragOverlay, PointerSensor, KeyboardSensor,
-  useSensor, useSensors, closestCorners
-} from '@dnd-kit/core'
-import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates, arrayMove } from '@dnd-kit/sortable'
-import { ArrowLeft, Plus, Tag } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
+import { Plus, Rows3, Tags } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import NotFoundPage from '@/components/NotFoundPage'
 import Button from '@/components/ui/Button'
-import Spinner from '@/components/ui/Spinner'
-import EmptyState from '@/components/ui/EmptyState'
-import Modal from '@/components/ui/Modal'
+import Check from '@/components/ui/Check'
+import ConfirmDialog from '@/components/ui/ConfirmDialog'
+import { RowMenu } from '@/components/ui/DropdownMenu'
+import EmptyState, { LoadError } from '@/components/ui/EmptyState'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
-import { useToast } from '@/context/ToastContext'
-import { useDisclosure } from '@/hooks/useDisclosure'
-import { isUuid } from '@/lib/slug'
-import { getProject, getProjectBySlug } from '@/features/projects/api'
-import { listProfiles } from '@/features/admin/api'
-import {
-  listColumns, listTasks, createTask, updateTask, moveTask,
-  createColumn, updateColumn, deleteColumn, reorderColumns,
-  listLabels, createLabel, deleteLabel
-} from '../api'
-import Column from '../components/Column'
-import TaskCard from '../components/TaskCard'
-import TaskDetailDrawer from '../components/TaskDetailDrawer'
-import BoardSmartFilters from '../components/BoardSmartFilters'
-import { useBoardRealtime } from '../hooks/useBoardRealtime'
+import Select from '@/components/ui/Select'
+import { Tabs } from '@/components/ui/Tabs'
 import { useAuth } from '@/context/AuthContext'
+import { useToast } from '@/context/ToastContext'
+import { useForm } from '@/hooks/useForm'
+import { useLoad } from '@/hooks/useLoad'
+import { useMedia } from '@/hooks/useMedia'
+import { useTitle } from '@/hooks/usePage'
+import { count } from '@/lib/format'
+import { say } from '@/lib/errors'
+import { createColumn, createTask, deleteColumn, deleteTask, loadBoard, moveTask, orderColumns, renameColumn, setLabel, setPeople, setPositions, updateTask } from '../api'
+import { inColumn, nextPosition, placeTask, untangle } from '../lib/order'
+import { filterTasks } from '../lib/words'
+import { useBoardRealtime } from '../hooks/useBoardRealtime'
+import BoardFilters, { NO_FILTER } from '../components/BoardFilters'
+import Column from '../components/Column'
+import LabelsModal from '../components/LabelsModal'
+import { CardFace } from '../components/TaskCard'
+import TaskDrawer from '../components/TaskDrawer'
 
-const LABEL_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#0ea5e9', '#ec4899', '#84cc16']
-const DENSITY_KEY = 'weddzpm.board.density'
+const SMALL = 'weddzpm.board.density'
+
+/** Where a dragged thing would land: the column under the pointer, and in it the card below the pointer. */
+function landing({ active, droppableRects: rects, droppableContainers: all, pointerCoordinates: at }) {
+  if (!at) return []
+  const box = c => rects.get(c.id), list = all.map(c => ({ c, r: box(c), d: c.data.current })).filter(x => x.r && x.d)
+  const columns = list.filter(x => x.d.type === 'column').sort((a, b) => a.r.left - b.r.left)
+  const far = r => Math.max(r.left - at.x, 0, at.x - r.right)
+  const column = [...columns].sort((a, b) => far(a.r) - far(b.r))[0]
+  if (!column) return []
+  if (active.data.current?.type === 'column') {
+    const next = columns.find(x => at.x < x.r.left + x.r.width / 2)
+    return [{ id: column.c.id, data: { before: next?.d.id ?? null } }]
+  }
+  const cards = list.filter(x => x.d.type === 'task' && x.d.columnId === column.d.id && x.d.id !== active.id).sort((a, b) => a.r.top - b.r.top)
+  const next = cards.find(x => at.y < x.r.top + x.r.height / 2)
+  return [{ id: column.c.id, data: { columnId: column.d.id, before: next?.d.id ?? null } }]
+}
 
 export default function BoardPage() {
   const { slug } = useParams()
-  const navigate = useNavigate()
-  const toast = useToast()
-  const { user } = useAuth()
-  const taskDrawer = useDisclosure()
-  const labelsModal = useDisclosure()
-  const [project, setProject] = useState(null)
-  const [columns, setColumns] = useState([])
-  const [tasks, setTasks] = useState([])
-  const [labels, setLabels] = useState([])
-  const [profiles, setProfiles] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [activeTask, setActiveTask] = useState(null)
-  const [selectedTask, setSelectedTask] = useState(null)
-  const [filters, setFilters] = useState({ assignee: null, priority: null, label: null, smart: null })
-  const [search, setSearch] = useState('')
-  const [density, setDensityRaw] = useState(() => {
-    try { return localStorage.getItem(DENSITY_KEY) || 'comfortable' } catch { return 'comfortable' }
-  })
-  const setDensity = (d) => { setDensityRaw(d); try { localStorage.setItem(DENSITY_KEY, d) } catch {} }
-  const reloadingRef = useRef(false)
+  const navigate = useNavigate(), toast = useToast(), { user } = useAuth()
+  const phone = useMedia('(max-width: 767px)')
+  const { data, error, loading, reload, set } = useLoad(`board:${slug}`, () => loadBoard(slug))
+  const [params, setParams] = useSearchParams()
+  const [filter, setFilter] = useState(NO_FILTER)
+  const [small, setSmall] = useState(() => localStorage.getItem(SMALL) === 'compact')
+  const [drag, setDrag] = useState(null)   // { type, id } while something is in the air
+  const [land, setLand] = useState(null)   // where it would come down
+  const [adding, setAdding] = useState(null)
+  const [tab, setTab] = useState(null)
+  const [labelsOpen, setLabelsOpen] = useState(false)
+  const [newColumn, setNewColumn] = useState(false)
+  const [removing, setRemoving] = useState(null) // { task } or { column }
+  const [busy, setBusy] = useState(false)
+  const opened = useRef(false)
 
-  // The board's API surface still talks UUIDs — derive the UUID from
-  // the resolved project row.
-  const projectId = project?.id
+  const { project, columns = [], tasks = [], labels = [], people = [] } = data ?? {}
+  useTitle(project ? `${project.name}, board` : 'Board')
+  useEffect(() => { if (project && project.slug !== slug) navigate(`/projects/${project.slug}/board`, { replace: true }) }, [project, slug, navigate])
+  useBoardRealtime(project?.id, reload, !!drag)
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 230, tolerance: 8 } }))
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  const visible = useMemo(() => filterTasks(tasks, filter, user?.id), [tasks, filter, user?.id])
+  const filtered = Object.values(filter).some(Boolean)
+  const open = tasks.find(t => t.id === params.get('task')) ?? null
+  const column = columns.find(c => c.id === tab) ?? columns[0]
+
+  if (error && !data) return <LoadError error={error} onRetry={reload} what="the board" />
+  if (data && !project) return <NotFoundPage title="This project is not here" to="/projects" label="See all projects">It may have been deleted or renamed.</NotFoundPage>
+
+  // ---- opening a task: it is in the address, so it can be shared, and Back closes it on a phone
+  const show = t => { opened.current = true; setParams(p => { const q = new URLSearchParams(p); q.set('task', t.id); return q }, { preventScrollReset: true }) }
+  const hide = () => { if (opened.current) { opened.current = false; navigate(-1) } else setParams(p => { const q = new URLSearchParams(p); q.delete('task'); return q }, { replace: true }) }
+
+  // ---- changes show at once and are taken back when the server refuses
+  const patch = (id, values) => set(d => ({ ...d, tasks: d.tasks.map(t => (t.id === id ? { ...t, ...values } : t)) }))
+  async function attempt(work, failed) { try { await work(); return true } catch (err) { toast.error(say(err, failed)); await reload(); return false } }
+  function change(t, values, onlyHere) {
+    patch(t.id, values ?? onlyHere)
+    if (!values) return
+    attempt(() => updateTask(t.id, values), 'The change was not saved.')
+    if ('archived_at' in values) toast.info(values.archived_at ? `“${t.title}” is archived.` : `“${t.title}” is back on the board.`, { action: { label: 'Undo', onClick: () => { patch(t.id, { archived_at: t.archived_at ?? null }); attempt(() => updateTask(t.id, { archived_at: t.archived_at ?? null }), 'It was not undone.') } } })
+  }
+  function changePeople(t, list) { patch(t.id, { assignees: list }); attempt(() => setPeople(t.id, list.map(p => p.id), t.assignees.map(p => p.id)), 'The people were not saved.') }
+  function changeLabel(t, label, on) { patch(t.id, { labels: on ? [...t.labels, label] : t.labels.filter(l => l.id !== label.id) }); attempt(() => setLabel(t.id, label, on), 'The label was not saved.') }
+  async function move(t, columnId, beforeId = null) {
+    let list = tasks
+    const rows = untangle(list, columnId)
+    if (rows.length) list = list.map(x => ({ ...x, position: rows.find(r => r.id === x.id)?.position ?? x.position }))
+    const placed = placeTask(list, t.id, columnId, beforeId)
+    if (!placed) return
+    set(d => ({ ...d, tasks: placed.tasks }))
+    await attempt(async () => { if (rows.length) await setPositions(rows); await moveTask(t.id, columnId, placed.position) }, 'The task was not moved.')
+  }
+  const add = columnId => values => attempt(async () => {
+    const task = await createTask({ project_id: project.id, column_id: columnId, position: nextPosition(tasks, columnId), ...values })
+    set(d => ({ ...d, tasks: [...d.tasks, task] }))
+  }, 'The task was not added.')
+  function order(next) { set(d => ({ ...d, columns: next })); attempt(() => orderColumns(next), 'The order was not saved.') }
+  const shift = (i, by) => { const next = [...columns]; next.splice(i + by, 0, ...next.splice(i, 1)); order(next) }
+
+  function drop({ collisions }) {
+    const to = collisions?.[0]?.data, d = drag
+    setDrag(null); setLand(null)
+    if (!to || !d) return
+    if (d.type === 'task') return move(tasks.find(t => t.id === d.id), to.columnId, to.before)
+    if (to.before === d.id) return
+    const mine = columns.find(c => c.id === d.id), rest = columns.filter(c => c.id !== d.id), at = to.before ? rest.findIndex(c => c.id === to.before) : rest.length
+    const next = [...rest.slice(0, at), mine, ...rest.slice(at)]
+    if (next.some((c, i) => c.id !== columns[i].id)) order(next)
+  }
+  function over({ collisions }) {
+    const to = collisions?.[0]?.data
+    setLand(l => (l?.columnId === to?.columnId && l?.before === to?.before ? l : to ?? null))
+  }
+  /** The line is not drawn where the card already lies. */
+  function lineIn(c) {
+    if (drag?.type !== 'task' || land?.columnId !== c.id) return undefined
+    const list = inColumn(visible, c.id), i = list.findIndex(t => t.id === drag.id)
+    if (i >= 0 && (land.before === (list[i + 1]?.id ?? null))) return undefined
+    return land.before ?? 'end'
+  }
+
+  async function removeTask() {
+    setBusy(true)
+    const t = removing.task
+    if (await attempt(() => deleteTask(t.id), 'The task was not deleted.')) { hide(); set(d => ({ ...d, tasks: d.tasks.filter(x => x.id !== t.id) })); toast.success('Task deleted.') }
+    setBusy(false); setRemoving(null)
+  }
+
+  const inside = (c, i) => (
+    <Column
+      key={c.id} column={c} tasks={inColumn(visible, c.id)} line={lineIn(c)} phone={phone} people={people} first={i === 0} last={i === columns.length - 1}
+      adding={adding === c.id} setAdding={on => setAdding(on ? c.id : null)} emptyText={filtered ? 'Nothing here matches.' : 'No tasks.'} onAdd={add(c.id)}
+      onRename={name => { set(d => ({ ...d, columns: d.columns.map(x => (x.id === c.id ? { ...x, name } : x)) })); attempt(() => renameColumn(c.id, name), 'The name was not saved.') }}
+      onDelete={() => setRemoving({ column: c })} onShift={by => shift(i, by)}
+      card={{ small, columns, onOpen: show, onMove: (t, id) => { move(t, id); toast.success(`“${t.title}” is in ${columns.find(c => c.id === id).name}.`) }, onDone: (t, on) => change(t, { completed_at: on ? new Date().toISOString() : null }), onArchive: (t, on) => change(t, { archived_at: on ? new Date().toISOString() : null }) }}
+    />
   )
-
-  const load = useCallback(async () => {
-    if (reloadingRef.current) return
-    reloadingRef.current = true
-    try {
-      // 1) Resolve the project from the URL slug — with UUID fallback
-      //    that 301s to the canonical slug URL. `getProjectBySlug` now
-      //    returns null (not 406) when the slug is unknown, so we
-      //    surface a clean "not found" state instead of throwing.
-      let p
-      if (isUuid(slug)) {
-        p = await getProject(slug)
-        if (p?.slug) navigate(`/projects/${p.slug}/board`, { replace: true })
-      } else {
-        p = await getProjectBySlug(slug)
-      }
-      if (!p) {
-        setProject(null); setColumns([]); setTasks([]); setLabels([]); setProfiles([])
-        return
-      }
-      // 2) Then fan out the rest using the UUID
-      const [cs, ts, ls, ps] = await Promise.all([
-        listColumns(p.id),
-        listTasks(p.id),
-        listLabels(p.id),
-        listProfiles().catch(() => [])
-      ])
-      setProject(p); setColumns(cs); setTasks(ts); setLabels(ls); setProfiles(ps.filter(x => x.active))
-    } catch (err) {
-      toast.error(err.message || 'Failed to load board')
-    } finally {
-      reloadingRef.current = false
-      setLoading(false)
-    }
-  }, [slug, navigate, toast])
-
-  useEffect(() => { document.title = `${project?.name ?? 'Board'} · WEDDZ PM` }, [project])
-  useEffect(() => { load() }, [load])
-  useBoardRealtime(projectId, load)
-
-  // ---- filters
-  // With multi-assignee, "filter by user X" means "X is on this task,
-  // not necessarily the primary". `t.assignees` is the normalized array
-  // populated by listTasks; we still fall back to assignee_id for the
-  // unlikely case the join-table backfill is mid-flight.
-  const taskHasAssignee = (t, id) =>
-    t.assignees?.some(a => a.id === id) || t.assignee_id === id
-
-  const filteredTasks = useMemo(() => {
-    // Archived tasks are hidden from every view EXCEPT the explicit
-    // "Archived" smart filter. They still live in `tasks` and other
-    // filters (label, priority, etc.) compose on top of "Archived".
-    let arr = filters.smart === 'archived'
-      ? tasks.filter(t => !!t.archived_at)
-      : tasks.filter(t => !t.archived_at)
-
-    if (filters.assignee) arr = arr.filter(t => taskHasAssignee(t, filters.assignee))
-    if (filters.priority) arr = arr.filter(t => t.priority === filters.priority)
-    if (filters.label)    arr = arr.filter(t => t.labels?.some(l => l.id === filters.label))
-
-    if (filters.smart && filters.smart !== 'archived') {
-      const today = new Date(); today.setHours(0, 0, 0, 0)
-      const weekEnd = new Date(today); weekEnd.setDate(today.getDate() + 7)
-      const fmt = d => d.toISOString().slice(0, 10)
-      const todayStr = fmt(today)
-      const weekEndStr = fmt(weekEnd)
-      if (filters.smart === 'overdue') {
-        arr = arr.filter(t => t.due_date && t.due_date < todayStr && !t.completed_at)
-      } else if (filters.smart === 'this_week') {
-        arr = arr.filter(t => t.due_date && t.due_date >= todayStr && t.due_date <= weekEndStr && !t.completed_at)
-      } else if (filters.smart === 'unassigned') {
-        arr = arr.filter(t => (t.assignees?.length ?? 0) === 0 && !t.assignee_id)
-      } else if (filters.smart === 'mine') {
-        arr = arr.filter(t => taskHasAssignee(t, user?.id))
-      } else if (filters.smart === 'completed') {
-        arr = arr.filter(t => !!t.completed_at)
-      }
-    }
-
-    const q = search.trim().toLowerCase()
-    if (q) {
-      arr = arr.filter(t =>
-        t.title?.toLowerCase().includes(q) ||
-        t.description?.toLowerCase().includes(q)
-      )
-    }
-
-    return arr
-  }, [tasks, filters, search, user])
-
-  const tasksByColumn = useMemo(() => {
-    const map = {}
-    for (const c of columns) map[c.id] = []
-    for (const t of filteredTasks) (map[t.column_id] ||= []).push(t)
-    for (const colId of Object.keys(map)) map[colId].sort((a, b) => a.position - b.position)
-    return map
-  }, [filteredTasks, columns])
-
-  // ---- DnD handlers
-  function onDragStart(e) {
-    const t = tasks.find(x => x.id === e.active.id)
-    if (t) setActiveTask(t)
-  }
-
-  async function onDragEnd(e) {
-    setActiveTask(null)
-    const { active, over } = e
-    if (!over) return
-
-    // Column reorder
-    const activeIsColumn = active.data.current?.type === 'column'
-    const overIsColumn = over.data.current?.type === 'column'
-    if (activeIsColumn && overIsColumn && active.id !== over.id) {
-      const oldIdx = columns.findIndex(c => c.id === active.id)
-      const newIdx = columns.findIndex(c => c.id === over.id)
-      const next = arrayMove(columns, oldIdx, newIdx)
-      setColumns(next.map((c, i) => ({ ...c, position: i })))
-      try { await reorderColumns(next.map(c => c.id)) }
-      catch (err) { toast.error(err.message); load() }
-      return
-    }
-
-    // Task move (over column or over another task)
-    const activeTask = tasks.find(t => t.id === active.id)
-    if (!activeTask) return
-
-    let targetColumnId = null
-    let targetIndex = 0
-
-    if (over.data.current?.type === 'column') {
-      // Two flavors of column drop target end up here:
-      //   • Column body droppable — data is `{ type, columnId }`
-      //   • Column wrapper sortable — data is `{ type, column }`
-      // Earlier the code only read `columnId`, so dropping on the
-      // header (the sortable wrapper) silently produced an undefined
-      // target and the move was lost. Accept both shapes.
-      const cur = over.data.current
-      targetColumnId = cur.columnId ?? cur.column?.id
-      if (!targetColumnId) return
-      targetIndex = (tasksByColumn[targetColumnId] ?? []).length
-    } else {
-      const overTask = tasks.find(t => t.id === over.id)
-      if (!overTask) return
-      targetColumnId = overTask.column_id
-      const list = tasksByColumn[targetColumnId] ?? []
-      const idx = list.findIndex(t => t.id === overTask.id)
-      targetIndex = idx === -1 ? list.length : idx
-    }
-
-    // Optimistic local: rebuild positions
-    const next = tasks.filter(t => t.id !== activeTask.id)
-    const updatedActive = { ...activeTask, column_id: targetColumnId }
-
-    // Insert into target column at targetIndex
-    const colTasks = next.filter(t => t.column_id === targetColumnId).sort((a, b) => a.position - b.position)
-    colTasks.splice(targetIndex, 0, updatedActive)
-    colTasks.forEach((t, i) => { t.position = i })
-
-    // Renumber positions in source column too
-    if (activeTask.column_id !== targetColumnId) {
-      const src = next.filter(t => t.column_id === activeTask.column_id).sort((a, b) => a.position - b.position)
-      src.forEach((t, i) => { t.position = i })
-    }
-
-    setTasks([...next.filter(t => t.column_id !== targetColumnId), ...colTasks])
-    try {
-      await moveTask(activeTask.id, targetColumnId, targetIndex)
-    } catch (err) {
-      toast.error(err.message || 'Move failed')
-      load()
-    }
-  }
-
-  // ---- Column actions
-  async function onAddTaskToColumn(columnId, payload) {
-    const colTasks = tasksByColumn[columnId] ?? []
-    const args = typeof payload === 'string' ? { title: payload } : (payload ?? {})
-    try {
-      const created = await createTask({
-        projectId, columnId,
-        title: args.title,
-        priority: args.priority,
-        due_date: args.due_date,
-        assignee_id: args.assignee_id,
-        assignee_ids: args.assignee_ids,
-        position: colTasks.length
-      })
-      // Resolve assignee profile shapes for the optimistic card so the
-      // avatar group renders immediately (createTask returns the
-      // primary as `assignee` only).
-      const ids = (args.assignee_ids ?? (args.assignee_id ? [args.assignee_id] : [])).filter(Boolean)
-      const optimisticAssignees = ids.map(id => profiles.find(p => p.id === id)).filter(Boolean)
-      setTasks(arr => [...arr, {
-        ...created,
-        assignees: optimisticAssignees,
-        labels: [],
-        comment_count: 0, checklist_total: 0, checklist_done: 0, attachment_count: 0
-      }])
-    } catch (err) { toast.error(err.message) }
-  }
-
-  function onQuickAction(task) {
-    setSelectedTask(task)
-    taskDrawer.onOpen()
-  }
-
-  const newColDisc = useDisclosure()
-  const [newColName, setNewColName] = useState('')
-
-  async function onAddColumn() {
-    if (!newColName.trim()) return
-    try {
-      await createColumn(projectId, newColName.trim())
-      setNewColName('')
-      newColDisc.onClose()
-      load()
-    } catch (err) { toast.error(err.message) }
-  }
-
-  async function onRenameCol(col, name) {
-    try {
-      await updateColumn(col.id, { name })
-      setColumns(arr => arr.map(c => c.id === col.id ? { ...c, name } : c))
-    } catch (err) { toast.error(err.message) }
-  }
-
-  async function onDeleteCol(col) {
-    const inCol = (tasksByColumn[col.id] ?? []).length
-    if (inCol > 0) {
-      if (!window.confirm(`This column has ${inCol} task${inCol === 1 ? '' : 's'}. They will be deleted too. Continue?`)) return
-    }
-    try {
-      await deleteColumn(col.id)
-      load()
-    } catch (err) { toast.error(err.message) }
-  }
-
-  // ---- Labels
-  const [labelDraft, setLabelDraft] = useState({ name: '', color: LABEL_PALETTE[0] })
-  async function onAddLabel(e) {
-    e?.preventDefault()
-    if (!labelDraft.name.trim()) return
-    try {
-      const created = await createLabel(projectId, labelDraft.name.trim(), labelDraft.color)
-      setLabels(arr => [...arr, created])
-      setLabelDraft({ name: '', color: LABEL_PALETTE[0] })
-    } catch (err) { toast.error(err.message) }
-  }
-  async function onDeleteLabel(id) {
-    try {
-      await deleteLabel(id)
-      setLabels(arr => arr.filter(l => l.id !== id))
-    } catch (err) { toast.error(err.message) }
-  }
-
-  if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>
-  if (!project) {
-    return (
-      <EmptyState
-        icon={Plus}
-        title="Project not found"
-        description={`No project matches the URL "${slug}". It may have been renamed (which changes the slug) or deleted.`}
-        action={<Link to="/projects"><Button leftIcon={<ArrowLeft className="w-4 h-4" />}>Back to projects</Button></Link>}
-      />
-    )
-  }
+  const flying = drag?.type === 'task' && tasks.find(t => t.id === drag.id), shift2 = drag?.type === 'column' && land
 
   return (
-    <div className="space-y-4">
+    <div data-full="" className="md:-mb-10">
       <PageHeader
-        breadcrumb={
-          <>
-            <Link to="/projects" className="hover:text-zinc-300 inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Projects</Link>
-            <span>/</span>
-            <Link to={`/projects/${project?.slug ?? slug}`} className="hover:text-zinc-300">{project?.name}</Link>
-          </>
-        }
-        title="Board"
-        description={`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} across ${columns.length} ${columns.length === 1 ? 'column' : 'columns'}`}
-        actions={
-          <>
-            <Button variant="subtle" leftIcon={<Tag className="w-4 h-4" />} onClick={labelsModal.onOpen}>Labels</Button>
-            <Button variant="subtle" leftIcon={<Plus className="w-4 h-4" />} onClick={newColDisc.onOpen}>Add column</Button>
-          </>
-        }
+        className="mb-4" back={{ to: `/projects/${slug}`, label: project?.name ?? 'Project' }} title="Board" loading={loading}
+        actions={project && columns.length > 0 && <>
+          <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAdding((phone ? column : columns[0]).id)}>Add task</Button>
+          <RowMenu label="More for this board" items={[
+            { label: 'Labels', icon: Tags, onClick: () => setLabelsOpen(true) }, { label: 'Add a column', icon: Plus, onClick: () => setNewColumn(true) },
+            phone && { label: `Rename “${column.name}”`, onClick: () => setRemoving({ rename: column }) }, phone && { label: `Delete “${column.name}”…`, danger: true, onClick: () => setRemoving({ column }) },
+            { separator: true }, { label: 'Small cards', icon: Rows3, checked: small, onClick: () => { setSmall(!small); localStorage.setItem(SMALL, small ? 'comfortable' : 'compact') } }
+          ]} />
+        </>}
       />
-
-      <BoardSmartFilters
-        filters={filters}
-        setFilters={setFilters}
-        profiles={profiles}
-        labels={labels}
-        search={search}
-        setSearch={setSearch}
-        density={density}
-        setDensity={setDensity}
-      />
-
-      {columns.length === 0 ? (
-        <EmptyState
-          icon={Plus}
-          title="No columns yet"
-          description="Add a column to start organizing tasks."
-          action={<Button leftIcon={<Plus className="w-4 h-4" />} onClick={newColDisc.onOpen}>Add column</Button>}
-        />
-      ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCorners}
-          onDragStart={onDragStart}
-          onDragEnd={onDragEnd}
-        >
-          {/* Mobile (< md): columns stack vertically — no horizontal
-              scroll trap, every column reachable by scrolling down.
-              md+ keeps the classic side-by-side kanban with horizontal
-              overflow scroll. */}
-          <div className="md:overflow-x-auto pb-4">
-            <SortableContext items={columns.map(c => c.id)} strategy={horizontalListSortingStrategy}>
-              <div className="flex flex-col md:flex-row md:items-start gap-4 md:min-h-[60vh]">
-                {columns.map(col => (
-                  <Column
-                    key={col.id}
-                    column={col}
-                    tasks={tasksByColumn[col.id] ?? []}
-                    profiles={profiles}
-                    density={density}
-                    onAddTask={(payload) => onAddTaskToColumn(col.id, payload)}
-                    onTaskClick={(task) => { setSelectedTask(task); taskDrawer.onOpen() }}
-                    onQuickAction={onQuickAction}
-                    onRenameColumn={(name) => onRenameCol(col, name)}
-                    onDeleteColumn={() => onDeleteCol(col)}
-                  />
-                ))}
+      {loading ? <div role="status" aria-label="Loading" className="flex gap-3 overflow-hidden">{[1, 2, 3, 4].map(i => <span key={i} className="bone h-[55vh] w-[292px] shrink-0 !rounded-lg" />)}</div>
+        : !columns.length ? <EmptyState title="This board is empty" description="Columns are the steps a task goes through, such as To do, Doing and Done." action={<Button onClick={() => setNewColumn(true)}>Add a column</Button>} />
+        : (
+          <DndContext sensors={sensors} collisionDetection={landing} onDragStart={e => setDrag({ type: e.active.data.current.type, id: e.active.data.current.id ?? e.active.id })} onDragMove={over} onDragEnd={drop} onDragCancel={() => { setDrag(null); setLand(null) }}>
+            <BoardFilters value={filter} onChange={setFilter} people={people.filter(p => tasks.some(t => t.assignees.some(a => a.id === p.id)))} labels={labels} />
+            {phone ? <>
+              <Tabs className="mb-3" label="Columns" value={column.id} onChange={setTab} items={columns.map(c => ({ value: c.id, label: c.name, count: inColumn(visible, c.id).length }))} />
+              {inside(column, columns.indexOf(column))}
+            </> : (
+              <div role="region" aria-label="Columns" tabIndex={0} className="scroll-calm -mx-6 max-h-[max(440px,calc(100dvh-226px))] overflow-auto px-6 pb-4 lg:-mx-9 lg:px-9 [overscroll-behavior-y:auto]">
+                <div className="flex w-max items-stretch gap-3">
+                  {columns.map((c, i) => (
+                    <div key={c.id} className="relative flex">
+                      {shift2 && land.before === c.id && c.id !== drag.id && columns[i - 1]?.id !== drag.id && <div aria-hidden="true" className="absolute inset-y-0 -left-[7px] w-0.5 rounded-full bg-accent" />}
+                      {inside(c, i)}
+                      {shift2 && land.before === null && i === columns.length - 1 && c.id !== drag.id && <div aria-hidden="true" className="absolute inset-y-0 -right-[7px] w-0.5 rounded-full bg-accent" />}
+                    </div>
+                  ))}
+                  <Button variant="quiet" className="mt-1" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setNewColumn(true)}>Add a column</Button>
+                </div>
               </div>
-            </SortableContext>
-          </div>
-          <DragOverlay>
-            {activeTask ? <TaskCard task={activeTask} density={density} isOverlay /> : null}
-          </DragOverlay>
-        </DndContext>
-      )}
-
-      <TaskDetailDrawer
-        open={taskDrawer.open}
-        onClose={taskDrawer.onClose}
-        task={selectedTask}
-        projectId={projectId}
-        profiles={profiles}
-        onUpdated={(t) => setTasks(arr => arr.map(x => x.id === t.id ? { ...x, ...t } : x))}
-        onDeleted={() => setTasks(arr => arr.filter(x => x.id !== selectedTask?.id))}
-      />
-
-      {/* New column modal */}
-      <Modal
-        open={newColDisc.open}
-        onClose={newColDisc.onClose}
-        title="Add column"
-        width="sm"
-        footer={
-          <>
-            <Button variant="ghost" onClick={newColDisc.onClose}>Cancel</Button>
-            <Button onClick={onAddColumn}>Add</Button>
-          </>
-        }
-      >
-        <Input label="Name" value={newColName} onChange={e => setNewColName(e.target.value)} placeholder="e.g. In Review" autoFocus />
-      </Modal>
-
-      {/* Labels modal */}
-      <Modal open={labelsModal.open} onClose={labelsModal.onClose} title="Labels" width="md">
-        <form onSubmit={onAddLabel} className="space-y-3">
-          <Input label="New label" value={labelDraft.name} onChange={e => setLabelDraft(d => ({ ...d, name: e.target.value }))} placeholder="Bug, Frontend, Q3 …" />
-          <div>
-            <label className="block text-xs font-medium text-zinc-300 uppercase tracking-wide mb-1.5">Color</label>
-            <div className="flex flex-wrap gap-2">
-              {LABEL_PALETTE.map(c => (
-                <button
-                  key={c} type="button"
-                  onClick={() => setLabelDraft(d => ({ ...d, color: c }))}
-                  className={`w-7 h-7 rounded-full border-2 ${labelDraft.color === c ? 'border-white' : 'border-transparent'}`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
-            </div>
-          </div>
-          <Button type="submit" disabled={!labelDraft.name.trim()}>Add label</Button>
-        </form>
-        {labels.length > 0 && (
-          <div className="mt-6 space-y-1.5">
-            {labels.map(l => (
-              <div key={l.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-white/10 bg-white/[0.03]">
-                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: l.color }} />
-                <span className="flex-1 text-sm text-zinc-100">{l.name}</span>
-                <button onClick={() => onDeleteLabel(l.id)} className="text-zinc-500 hover:text-rose-400 text-xs">Delete</button>
-              </div>
-            ))}
-          </div>
+            )}
+            <DragOverlay dropAnimation={null}>
+              {flying ? <CardFace task={flying} small={small} className="cursor-grabbing shadow-pop" />
+                : drag?.type === 'column' ? <div className="flex h-11 w-[292px] cursor-grabbing items-center rounded-lg bg-side px-4 font-semibold shadow-pop">{columns.find(c => c.id === drag.id)?.name}</div> : null}
+            </DragOverlay>
+          </DndContext>
         )}
-      </Modal>
+
+      <TaskDrawer task={open} onClose={hide} columns={columns} people={people} labels={labels} onChange={change} onPeople={changePeople} onLabel={changeLabel} onMove={(t, id) => move(t, id)} onLabels={() => setLabelsOpen(true)} onDelete={task => setRemoving({ task })} />
+      <LabelsModal open={labelsOpen} onClose={() => setLabelsOpen(false)} projectId={project?.id} labels={labels} tasks={tasks} onChange={list => set(d => ({ ...d, labels: list, tasks: d.tasks.map(t => ({ ...t, labels: t.labels.filter(l => list.some(x => x.id === l.id)) })) }))} />
+      <ColumnName
+        open={newColumn || !!removing?.rename} column={removing?.rename} onClose={() => { setNewColumn(false); setRemoving(null) }}
+        onSave={async name => {
+          if (removing?.rename) { await renameColumn(removing.rename.id, name); set(d => ({ ...d, columns: d.columns.map(c => (c.id === removing.rename.id ? { ...c, name } : c)) })) }
+          else { const c = await createColumn(project.id, name, columns); set(d => ({ ...d, columns: [...d.columns, c] })); setTab(c.id) }
+        }}
+      />
+      <ConfirmDialog open={!!removing?.task} onClose={() => setRemoving(null)} onConfirm={removeTask} loading={busy} title={`Delete “${removing?.task?.title}”?`} description="Its checklist, comments and files go too. This cannot be undone. Archiving hides it and keeps everything." confirmLabel="Delete task" />
+      <DeleteColumn column={removing?.column} columns={columns} tasks={tasks} onClose={() => setRemoving(null)} onDone={reload} />
     </div>
+  )
+}
+
+function ColumnName({ open, column, onClose, onSave }) {
+  const f = useForm(open, () => ({ name: column?.name ?? '' }))
+  return (
+    <FormModal open={open} onClose={onClose} form={f} width="sm" title={column ? 'Rename column' : 'Add a column'} submitLabel={column ? 'Save' : 'Add column'} onSubmit={() => f.submit(v => ({ name: !v.name.trim() && 'Give it a name.' }), async v => { await onSave(v.name.trim()); onClose() }, 'The column was not saved.')}>
+      <Input label="Name" placeholder="Waiting for the customer" {...f.field('name')} />
+    </FormModal>
+  )
+}
+
+/** Counts every task in it, also the archived ones and those a filter hides, and offers to keep them. */
+function DeleteColumn({ column, columns, tasks, onClose, onDone }) {
+  const toast = useToast()
+  const mine = column ? inColumn(tasks, column.id) : [], others = columns.filter(c => c.id !== column?.id), old = mine.filter(t => t.archived_at).length
+  const f = useForm(!!column, () => ({ keep: others.length > 0, to: others[0]?.id ?? '' }))
+  const remove = () => f.submit(null, async v => {
+    const to = v.keep && mine.length ? v.to : null
+    await deleteColumn(column.id, to, mine, to ? nextPosition(tasks, to) : 0)
+    toast.success(`${column.name} is deleted.`)
+    await onDone(); onClose()
+  }, 'The column was not deleted.')
+  return (
+    <FormModal
+      open={!!column} onClose={onClose} form={{ ...f, dirty: false }} onSubmit={remove} width="sm" submitVariant="remove" title={`Delete the column ${column?.name}?`}
+      submitLabel={mine.length && !f.form.keep ? `Delete it and ${count(mine.length, 'task')}` : 'Delete column'} description={mine.length ? `It has ${count(mine.length, 'task')}${old ? `, ${old} of them archived` : ''}.` : 'It is empty.'}
+    >
+      {mine.length > 0 && others.length > 0 && (
+        <div>
+          <Check type="radio" name="keep" checked={f.form.keep} onChange={() => f.set({ keep: true })} label="Keep the tasks and move them" />
+          {f.form.keep && <Select hideLabel label="Move them to" options={others.map(c => ({ value: c.id, label: c.name }))} wrapClassName="mb-1 ml-[28px]" {...f.field('to')} />}
+          <Check type="radio" name="keep" checked={!f.form.keep} onChange={() => f.set({ keep: false })} label="Delete the tasks too" hint="With their comments and files. This cannot be undone." />
+        </div>
+      )}
+      {mine.length > 0 && !others.length && <p>The tasks are deleted with it, because there is no other column. This cannot be undone.</p>}
+    </FormModal>
   )
 }

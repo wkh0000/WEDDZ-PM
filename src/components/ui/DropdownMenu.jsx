@@ -1,112 +1,94 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { cloneElement, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'framer-motion'
+import { useNavigate } from 'react-router-dom'
+import { MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/cn'
-
-const MENU_W = 192 // 12rem
+import { usePresence } from '@/hooks/usePresence'
+import { IconButton } from './Button'
 
 /**
- * Dropdown menu rendered in a portal with fixed positioning, so it never
- * gets clipped by a parent's `overflow-hidden` / `overflow-x-auto`
- * (tables, cards) — the previous absolute-positioned version was cut off
- * at section edges. Background is solid (not glass) for clear contrast
- * over busy table rows. Flips above the trigger when there's no room
- * below, and clamps to the viewport horizontally.
+ * A list of actions that grows out of its button. Arrow keys move, a letter jumps, Escape closes.
+ * items: { label, icon, onClick | to, danger, disabled, checked, note, keep } | { separator } | { heading }
+ * With `keep` the menu stays open, to tick several. `block` lets the button fill the row, like a field.
  */
-export default function DropdownMenu({ trigger, items, align = 'right' }) {
+export default function DropdownMenu({ trigger, items, align = 'right', width = 208, block = false }) {
   const [open, setOpen] = useState(false)
-  const [coords, setCoords] = useState({ top: 0, left: 0 })
-  const triggerRef = useRef(null)
-  const menuRef = useRef(null)
-
-  function computePosition() {
-    const el = triggerRef.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    const gap = 6
-    const menuH = menuRef.current?.offsetHeight ?? 0
-    let top = r.bottom + gap
-    if (menuH && top + menuH > window.innerHeight - 8) {
-      top = Math.max(8, r.top - gap - menuH) // flip above
-    }
-    let left = align === 'right' ? r.right - MENU_W : r.left
-    left = Math.min(Math.max(8, left), window.innerWidth - MENU_W - 8)
-    setCoords({ top, left })
-  }
-
-  // Position before paint so there's no flash at (0,0).
-  useLayoutEffect(() => {
-    if (open) computePosition()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    function onClick(e) {
-      if (
-        triggerRef.current && !triggerRef.current.contains(e.target) &&
-        menuRef.current && !menuRef.current.contains(e.target)
-      ) setOpen(false)
-    }
-    function onKey(e) { if (e.key === 'Escape') setOpen(false) }
-    function reposition() { computePosition() }
-    document.addEventListener('mousedown', onClick)
-    document.addEventListener('keydown', onKey)
-    window.addEventListener('scroll', reposition, true)
-    window.addEventListener('resize', reposition)
-    return () => {
-      document.removeEventListener('mousedown', onClick)
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('scroll', reposition, true)
-      window.removeEventListener('resize', reposition)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
+  const button = useRef(null)
+  const close = back => { setOpen(false); if (back) button.current?.querySelector('button, a, [tabindex]')?.focus() }
   return (
     <>
-      <span ref={triggerRef} onClick={() => setOpen(o => !o)} className="inline-flex">
-        {trigger}
+      <span ref={button} className={block ? 'flex min-w-0' : 'inline-flex min-w-0'} onKeyDown={e => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}>
+        {cloneElement(trigger, { 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: e => { e.stopPropagation(); setOpen(o => !o) } })}
       </span>
-      {createPortal(
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              ref={menuRef}
-              initial={{ opacity: 0, y: -4, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -4, scale: 0.98 }}
-              transition={{ duration: 0.12 }}
-              style={{ position: 'fixed', top: coords.top, left: coords.left, width: MENU_W }}
-              className="z-[60] rounded-xl border border-white/15 bg-zinc-900 shadow-2xl ring-1 ring-black/50 py-1"
-            >
-              {items.map((item, i) => {
-                if (item.separator) {
-                  return <div key={i} className="my-1 border-t border-white/10" />
-                }
-                const Icon = item.icon
-                return (
-                  <button
-                    key={i}
-                    onClick={() => { item.onClick?.(); setOpen(false) }}
-                    className={cn(
-                      'w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors',
-                      item.danger
-                        ? 'text-rose-300 hover:bg-rose-500/15'
-                        : 'text-zinc-200 hover:bg-white/10'
-                    )}
-                    disabled={item.disabled}
-                  >
-                    {Icon && <Icon className="w-4 h-4 shrink-0" />}
-                    <span className="flex-1">{item.label}</span>
-                  </button>
-                )
-              })}
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+      <Layer open={open} button={button} items={items} align={align} width={width} close={close} />
     </>
+  )
+}
+
+/** The three dots at the end of a row. `label` says whose actions they are: "Actions for INV-0014". */
+export function RowMenu({ label = 'More actions', items }) {
+  const shown = items.filter(Boolean)
+  return shown.length ? <DropdownMenu items={shown} trigger={<IconButton icon={MoreHorizontal} label={label} />} /> : null
+}
+
+const Tick = ({ className }) => <svg viewBox="0 0 14 14" className={className} aria-hidden="true"><path d="m2.5 7.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+
+function Layer({ open, ...props }) {
+  const [show, closing, content] = usePresence(open, props, 110)
+  return show ? createPortal(<Menu {...content} close={props.close} closing={closing} />, document.body) : null
+}
+
+function Menu({ button, items, align, width, close, closing }) {
+  const ref = useRef(null)
+  const navigate = useNavigate()
+  const [pos, setPos] = useState(null)
+  const shown = items.filter(Boolean)
+  const lines = () => [...ref.current.querySelectorAll('[role^="menuitem"]:not(:disabled)')]
+
+  useLayoutEffect(() => {
+    const r = button.current.getBoundingClientRect(), h = ref.current.offsetHeight
+    const below = r.bottom + 6 + h <= innerHeight - 8 || r.top < h + 14
+    const left = Math.max(8, Math.min(align === 'right' ? r.right - width : r.left, innerWidth - width - 8))
+    setPos({ left, top: Math.max(8, below ? r.bottom + 6 : r.top - 6 - h), '--ox': `${r.left + r.width / 2 - left}px`, '--oy': below ? '0px' : '100%' })
+  }, [button, align, width])
+  useEffect(() => { if (pos) lines()[0]?.focus({ preventScroll: true }) }, [pos])
+  useEffect(() => {
+    const away = e => { if (!ref.current?.contains(e.target) && !(e.type === 'pointerdown' && button.current?.contains(e.target))) close() }
+    document.addEventListener('pointerdown', away); addEventListener('scroll', away, true); addEventListener('resize', away)
+    return () => { document.removeEventListener('pointerdown', away); removeEventListener('scroll', away, true); removeEventListener('resize', away) }
+  }) // the newest `close` each time
+
+  function key(e) {
+    const all = lines(), i = all.indexOf(document.activeElement)
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key]
+    if (to !== undefined) { e.preventDefault(); all.at(to % all.length)?.focus() }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); close(true) }
+    else if (/^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey) {
+      const next = [...all.slice(i + 1), ...all.slice(0, i + 1)].find(el => el.textContent.trim().toLowerCase().startsWith(e.key.toLowerCase()))
+      next?.focus()
+    }
+  }
+  return (
+    <div
+      ref={ref} data-layer="" role="menu" onKeyDown={key} data-closing={closing ? '' : undefined}
+      className="menu scroll-calm fixed z-menu max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg bg-raised p-1 shadow-pop" style={{ width, ...(pos ?? { visibility: 'hidden' }) }}
+    >
+      {shown.map((item, i) => item.separator ? <div key={i} role="separator" className="mx-2 my-1 border-t border-line" />
+        : item.heading ? <div key={i} className="px-2.5 pb-1 pt-2 text-xs text-soft">{item.heading}</div>
+        : (
+          <button
+            key={i} type="button" tabIndex={-1} disabled={item.disabled} role={item.checked === undefined ? 'menuitem' : item.keep ? 'menuitemcheckbox' : 'menuitemradio'} aria-checked={item.checked}
+            onClick={e => { e.stopPropagation(); if (!item.keep) close(true); item.to ? navigate(item.to) : item.onClick?.() }}
+            onPointerMove={e => { if (e.pointerType === 'mouse' && document.activeElement !== e.currentTarget) e.currentTarget.focus({ preventScroll: true }) }}
+            className={cn('flex min-h-9 w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left outline-none disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-11', item.danger ? 'text-bad focus:bg-bad-soft' : 'focus:bg-well')}
+          >
+            {item.keep && <span aria-hidden="true" className={cn('inline-grid h-4 w-4 shrink-0 place-content-center rounded-sm border', item.checked ? 'border-accent bg-accent text-accent-ink' : 'border-edge')}>{item.checked && <Tick className="h-3 w-3" />}</span>}
+            {item.picture}
+            {item.icon && <item.icon className={cn('h-4 w-4 shrink-0', !item.danger && 'text-soft')} aria-hidden="true" />}
+            <span className="min-w-0 flex-1">{item.label}{item.note && <span className="block text-sm text-soft">{item.note}</span>}</span>
+            {item.checked && !item.keep && <Tick className="h-3.5 w-3.5 text-link" />}
+          </button>
+        ))}
+    </div>
   )
 }

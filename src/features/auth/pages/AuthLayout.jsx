@@ -1,40 +1,21 @@
-import { motion } from 'framer-motion'
-import { Sparkles } from 'lucide-react'
+import Logo from '@/components/layout/Logo'
 
-const APP_NAME = import.meta.env.VITE_APP_NAME || 'WEDDZ PM'
-
+/** The first thing anybody sees: a sheet of the company's own letterhead. */
 export default function AuthLayout({ title, subtitle, children, footer }) {
   return (
-    <div className="min-h-screen bg-zinc-950 bg-app-radial relative overflow-hidden flex items-center justify-center p-6">
-      <div className="absolute inset-0 bg-grid-faint bg-grid-32 opacity-30 pointer-events-none" />
-
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: 'easeOut' }}
-        className="w-full max-w-md relative"
-      >
-        <div className="glass-strong rounded-3xl p-8 sm:p-10 shadow-glow">
-          <div className="flex items-center gap-3 mb-8">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-400 to-indigo-600 flex items-center justify-center font-bold text-white shadow-glow">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="font-semibold tracking-tight text-zinc-100">{APP_NAME}</div>
-              <div className="text-[10px] uppercase tracking-widest text-zinc-500">WEDDZ IT</div>
-            </div>
-          </div>
-
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">{title}</h1>
-          {subtitle && <p className="text-sm text-zinc-400 mt-1.5">{subtitle}</p>}
-
-          <div className="mt-8">{children}</div>
+    <main className="px-safe flex min-h-dvh flex-col items-center bg-side pt-[max(24px,env(safe-area-inset-top))] [--px:16px] sm:justify-center sm:py-10">
+      <div className="w-full max-w-[420px] overflow-hidden rounded-lg border border-line bg-page">
+        <div className="flex h-[76px] items-center border-b-2 border-rule bg-band px-6 sm:px-8"><Logo /></div>
+        <div className="px-6 pb-7 pt-6 sm:px-8 sm:pb-8 sm:pt-7">
+          <h1 className="wide text-xl font-semibold">{title}</h1>
+          {subtitle && <p className="mt-1 text-soft">{subtitle}</p>}
+          <div className="mt-5">{children}</div>
         </div>
-
-        {footer && (
-          <div className="mt-6 text-center text-sm text-zinc-400">{footer}</div>
-        )}
-      </motion.div>
-    </div>
+      </div>
+      {footer && <div className="mt-4 text-center text-soft">{footer}</div>}
+    </main>
   )
 }
+
+export const FormNote = ({ children }) => children ? <p role="alert" className="mb-4 rounded bg-bad-soft px-3 py-2 text-bad">{children}</p> : null
+export const inlineLink = 'rounded font-medium text-link underline decoration-link/30 underline-offset-4 hover:decoration-link'

@@ -1,114 +1,45 @@
-import { useState, useEffect } from 'react'
-import Modal from '@/components/ui/Modal'
+import Check from '@/components/ui/Check'
+import FormModal from '@/components/ui/FormModal'
 import Input from '@/components/ui/Input'
-import Textarea from '@/components/ui/Textarea'
 import Select from '@/components/ui/Select'
-import Button from '@/components/ui/Button'
-import { createEmployee, updateEmployee, EMPLOYMENT_TYPES } from '../api'
+import Textarea from '@/components/ui/Textarea'
+import { orNull, useForm } from '@/hooks/useForm'
 import { useToast } from '@/context/ToastContext'
+import { createEmployee, EMPLOYMENT_TYPES, updateEmployee } from '../api'
 
-export default function EmployeeFormModal({ open, onClose, employee, onSaved }) {
+export default function EmployeeFormModal({ open, onClose, employee: e, onSaved }) {
   const toast = useToast()
-  const isEdit = !!employee
-  const [form, setForm] = useState(empty())
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (open) {
-      setForm(employee ? { ...empty(), ...employee, base_salary: employee.base_salary ?? '' } : empty())
-      setErrors({})
-    }
-  }, [open, employee])
-
-  function set(field) { return (e) => setForm(f => ({ ...f, [field]: e.target.value })) }
-
-  async function onSubmit(e) {
-    e.preventDefault()
-    const errs = {}
-    if (!form.full_name?.trim()) errs.full_name = 'Name is required'
-    if (form.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email)) errs.email = 'Invalid email'
-    if (form.base_salary === '' || Number.isNaN(Number(form.base_salary))) errs.base_salary = 'Must be a number'
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-
-    setSubmitting(true)
-    try {
-      const payload = {
-        full_name: form.full_name.trim(),
-        email: form.email?.trim() || null,
-        phone: form.phone?.trim() || null,
-        role: form.role?.trim() || null,
-        employment_type: form.employment_type || 'full_time',
-        base_salary: Number(form.base_salary || 0),
-        joined_on: form.joined_on || null,
-        active: form.active,
-        notes: form.notes?.trim() || null
-      }
-      const saved = isEdit
-        ? await updateEmployee(employee.id, payload)
-        : await createEmployee(payload)
-      toast.success(isEdit ? 'Employee updated' : 'Employee added')
+  const f = useForm(open, () => ({
+    full_name: e?.full_name ?? '', email: e?.email ?? '', phone: e?.phone ?? '', role: e?.role ?? '', employment_type: e?.employment_type ?? 'full_time',
+    base_salary: e ? String(Number(e.base_salary ?? 0)) : '', joined_on: e?.joined_on ?? '', active: e?.active ?? true, notes: e?.notes ?? ''
+  }))
+  const save = () => f.submit(
+    v => ({
+      full_name: !v.full_name.trim() && 'Type the name.', email: v.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email.trim()) && 'This email address is not complete.',
+      base_salary: v.base_salary === '' && 'Type the monthly salary, or 0.'
+    }),
+    async v => {
+      const values = { full_name: v.full_name.trim(), email: orNull(v.email), phone: orNull(v.phone), role: orNull(v.role), employment_type: v.employment_type, base_salary: Number(v.base_salary), joined_on: v.joined_on || null, active: v.active, notes: orNull(v.notes) }
+      const saved = e ? await updateEmployee(e.id, values) : await createEmployee(values)
+      toast.success(e ? 'Employee saved.' : `${saved.full_name} is on the list.`)
       onSaved?.(saved)
       onClose()
-    } catch (err) {
-      toast.error(err.message || 'Save failed')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
+    }, 'The employee was not saved.')
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Employee' : 'Add Employee'}
-      width="lg"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button onClick={onSubmit} loading={submitting}>{isEdit ? 'Save changes' : 'Add employee'}</Button>
-        </>
-      }
-    >
-      <form onSubmit={onSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Input label="Full name *" value={form.full_name} onChange={set('full_name')} error={errors.full_name} placeholder="Wachindra Kasun" autoFocus />
-          <Input label="Job title" value={form.role} onChange={set('role')} placeholder="Senior engineer" />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Input label="Email" type="email" value={form.email} onChange={set('email')} error={errors.email} placeholder="member@company.com" />
-          <Input label="Phone" value={form.phone} onChange={set('phone')} placeholder="+94 ..." />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Select label="Employment" value={form.employment_type} onChange={set('employment_type')} options={EMPLOYMENT_TYPES} />
-          <Input label="Base salary (LKR / month)" type="number" step="0.01" min="0" prefix="LKR" value={form.base_salary} onChange={set('base_salary')} error={errors.base_salary} />
-          <Input label="Joined on" type="date" value={form.joined_on ?? ''} onChange={set('joined_on')} />
-        </div>
-        <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] p-3">
-          <div>
-            <div className="text-sm font-medium text-zinc-100">Active</div>
-            <div className="text-xs text-zinc-400">Inactive employees won't appear in monthly salary runs.</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setForm(f => ({ ...f, active: !f.active }))}
-            className={`relative h-6 w-11 rounded-full transition-colors ${form.active ? 'bg-indigo-500' : 'bg-zinc-700'}`}
-            aria-pressed={form.active}
-          >
-            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${form.active ? 'translate-x-5' : 'translate-x-0.5'}`} />
-          </button>
-        </div>
-        <Textarea label="Notes" value={form.notes ?? ''} onChange={set('notes')} rows={3} />
-      </form>
-    </Modal>
+    <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title={e ? 'Edit employee' : 'Add employee'} submitLabel={e ? 'Save' : 'Add employee'} width="lg">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Full name" {...f.field('full_name')} />
+        <Input label="Job" optional placeholder="Technician" {...f.field('role')} />
+        <Input label="Phone" optional type="tel" inputMode="tel" {...f.field('phone')} />
+        <Input label="Email" optional type="email" spellCheck={false} {...f.field('email')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input label="Monthly salary" type="number" min={0} step="0.01" prefix="LKR" {...f.field('base_salary')} />
+        <Select label="Employment" options={EMPLOYMENT_TYPES} {...f.field('employment_type')} />
+        <Input label="Started on" optional type="date" {...f.field('joined_on')} />
+      </div>
+      <Check label="Works here now" hint="Only people who work here get a salary each month." {...f.tick('active')} />
+      <Textarea label="Notes" optional rows={2} {...f.field('notes')} />
+    </FormModal>
   )
-}
-
-function empty() {
-  return {
-    full_name: '', email: '', phone: '', role: '',
-    employment_type: 'full_time', base_salary: '', joined_on: '',
-    active: true, notes: ''
-  }
 }
