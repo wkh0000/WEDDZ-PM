@@ -21,7 +21,7 @@ export function LoadError({ error, onRetry, what = 'this page', className }) {
       <h3 className="text-md font-semibold">{offline ? 'You are offline' : `Could not load ${what}`}</h3>
       <p className="mt-1 max-w-sm text-soft">{offline ? 'Check the internet connection, then try again.' : 'The connection may have dropped for a moment. Your data is safe.'}</p>
       {onRetry && <Button variant="subtle" className="mt-5" onClick={onRetry}>Try again</Button>}
-      {!offline && error?.message && <p className="mt-4 max-w-md break-words text-xs text-soft">{error.message}</p>}
+      {!offline && error?.message && <p className="mt-4 max-w-md break-words text-xs text-soft">For whoever helps you: {error.message}</p>}
     </div>
   )
 }

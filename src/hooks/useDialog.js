@@ -28,6 +28,25 @@ document.addEventListener('keydown', e => {
 })
 
 /**
+ * Back to the button that opened it. When that one goes away, because its row was just deleted,
+ * the row that moves up in its place gets the keyboard, or else the page. Without this it would start again at the top.
+ */
+function handBack(button) {
+  if (!button?.isConnected || button === document.body) return
+  button.focus({ preventScroll: true })
+  const row = button.closest('tr, li, article'), list = row?.parentElement, at = row ? [...list.children].indexOf(row) : -1
+  const watch = new MutationObserver(() => {
+    if (button.isConnected) return
+    watch.disconnect()
+    if (document.activeElement && document.activeElement !== document.body) return
+    const next = list?.isConnected && list.children[Math.min(at, list.children.length - 1)]
+    ;((next && ([...next.querySelectorAll('[aria-haspopup]')].at(-1) ?? next.querySelector(FOCUSABLE))) || document.getElementById('main'))?.focus({ preventScroll: true })
+  })
+  watch.observe(document.getElementById('root'), { childList: true, subtree: true })
+  setTimeout(() => watch.disconnect(), 4000)
+}
+
+/**
  * Gives a dialog the keyboard while it is open and hands it back afterwards. Escape closes the top one.
  * Focus goes to [data-autofocus], else to the first field: only with a mouse, so that no keyboard jumps up on phones,
  * and not with `field: false`, for things that are read first.
@@ -47,7 +66,7 @@ export function useDialog(open, onClose, { field: toField = true } = {}) {
     return () => {
       stack.splice(stack.indexOf(me), 1)
       settle()
-      if (before?.isConnected) before.focus({ preventScroll: true })
+      handBack(before)
     }
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   return ref

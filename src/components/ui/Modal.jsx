@@ -36,7 +36,7 @@ function Dialog({ open, closing, onClose, title, description, children, footer, 
               <h2 id={id} className="text-lg font-semibold">{title}</h2>
               {description && <p id={`${id}-d`} className="mt-1 text-soft">{description}</p>}
             </div>
-            {onClose && <IconButton icon={X} label="Close" onClick={onClose} className="-mr-2" />}
+            {onClose && <IconButton icon={X} label="Close" onClick={onClose} className="-mr-2 -mt-1 [@media(pointer:coarse)]:-mt-2.5" />}
           </header>
         )}
         {children && <div className="scroll-calm min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1 sm:px-6">{children}</div>}

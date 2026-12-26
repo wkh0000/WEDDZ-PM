@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { Pencil, Plus } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import PhoneLink from '@/components/ui/PhoneLink'
@@ -9,7 +9,7 @@ import { Section } from '@/components/ui/Card'
 import DetailStrip from '@/components/ui/DetailStrip'
 import Drawer from '@/components/ui/Drawer'
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
-import { useTitle } from '@/hooks/usePage'
+import { usePanel, useTitle } from '@/hooks/usePage'
 import { count, list } from '@/lib/format'
 import { onHand } from '../lib/stock'
 import { ClientForm, PlaceForm } from '../components/PlaceForms'
@@ -21,13 +21,12 @@ const call = n => <PhoneLink icon number={n} />
 export default function LocationsPage() {
   const navigate = useNavigate()
   const { locations, clients, products, stock, can, reload } = useInventory()
-  const [params, setParams] = useSearchParams()
+  const [placeId, show, hide] = usePanel('place')
   const [place, setPlace] = useState(null)
   const [client, setClient] = useState(null)
   useTitle('Places')
   const things = l => products.filter(p => p.is_stock).map(p => ({ p, n: onHand(stock, p.id, l.id) })).filter(x => x.n > 0)
-  const seen = locations.find(l => l.id === params.get('place')) ?? null, inside = seen ? things(seen) : []
-  const show = id => setParams(id ? { place: id } : {}, { replace: true, preventScrollReset: true })
+  const seen = locations.find(l => l.id === placeId) ?? null, inside = seen ? things(seen) : []
 
   const table = (rows, label) => (
     <Table label={label}>
@@ -61,7 +60,7 @@ export default function LocationsPage() {
           )
         })}
       </div>
-      <Drawer open={!!seen} onClose={() => show(null)} title={seen?.name}>
+      <Drawer open={!!seen} onClose={hide} title={seen?.name}>
         {seen && <div className="space-y-6 px-5 pb-8 pt-4">
           <DetailStrip items={[['Kind', KIND[seen.kind]], ['Address', seen.address], seen.kind === 'site' && ['Manager', seen.manager_name], seen.kind === 'site' && ['Phone', seen.manager_mobile && call(seen.manager_mobile)]]} />
           <section>

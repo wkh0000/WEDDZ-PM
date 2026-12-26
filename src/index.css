@@ -192,6 +192,13 @@
 
   /* ---- things that open and close ---- */
   .shade { background: rgb(8 15 32 / .48); transition: opacity 180ms ease-out; }
+  /* On an iPhone the page ends above the keyboard, and what lies behind shows through the frosted edge there.
+     Nothing fixed can cover that strip, so the page behind goes away while something is typed in a sheet. */
+  @media (max-width: 639px) and (pointer: coarse) {
+    html:has(:is(.sheet, .drawer) :is(input, textarea):focus) { background: rgb(var(--raised)); }
+    html:has(:is(.sheet, .drawer) :is(input, textarea):focus) :is(body, #main) { background: none; }
+    html:has(:is(.sheet, .drawer) :is(input, textarea):focus) #main { visibility: hidden; }
+  }
   .shade[data-closing] { opacity: 0; transition: opacity 140ms ease-in; }
   .dialog { transition: opacity 200ms ease-out, transform 260ms cubic-bezier(.23, 1, .32, 1); }
   .dialog[data-closing] { opacity: 0; transform: scale(.98); transition: opacity 130ms ease-in, transform 130ms ease-in; }

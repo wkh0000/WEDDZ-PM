@@ -1,5 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useMemo, useState } from 'react'
 import { FileDown, Plus, Truck } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import Button from '@/components/ui/Button'
@@ -15,7 +14,7 @@ import { ShowMore, Table, TableBones, TBody, TD, TH, THead, TR } from '@/compone
 import { useToast } from '@/context/ToastContext'
 import { useLoad } from '@/hooks/useLoad'
 import { useMore } from '@/hooks/useMore'
-import { useTitle, useUrlState } from '@/hooks/usePage'
+import { usePanel, useTitle, useUrlState } from '@/hooks/usePage'
 import { count, formatDate, formatLKR, formatNumber, list } from '@/lib/format'
 import { say } from '@/lib/errors'
 import { listDocuments, listPayments } from '../api'
@@ -28,17 +27,16 @@ import RecordPaymentModal from '../components/RecordPaymentModal'
 import { useInventory } from './InventoryLayout'
 
 export default function DocumentsPage() {
-  const toast = useToast(), navigate = useNavigate()
+  const toast = useToast()
   const { clients, locations, can } = useInventory()
   const { data, error, loading, reload } = useLoad('inv-documents', async () => { const [docs, payments] = await Promise.all([listDocuments(), can.finance ? listPayments() : []]); return { docs, payments } })
   const [q, setQ] = useUrlState('q')
   const [kind, setKind] = useUrlState('kind', 'all')
   const [client, setClient] = useUrlState('client')
   const [site, setSite] = useUrlState('place')
-  const [params, setParams] = useSearchParams()
+  const [docId, show, hide] = usePanel('doc')
   const [paying, setPaying] = useState(null)
   const [delivering, setDelivering] = useState(false)
-  const opened = useRef(false)
   useTitle(can.finance ? 'Inventory documents' : 'Delivery notes')
 
   const docs = data?.docs ?? [], payments = data?.payments ?? [], invoices = useMemo(() => docs.filter(d => d.type === 'INVOICE'), [docs])
@@ -53,8 +51,6 @@ export default function DocumentsPage() {
   const good = payments.filter(p => p.cheque_status !== 'bounced'), pending = payments.filter(p => p.cheque_status === 'pending'), late = open.filter(d => documentState(d) === 'late')
   const kinds = Object.entries(KINDS).filter(([k]) => docs.some(d => d.type === k))
 
-  const show = id => { const again = params.has('doc'); if (!again) opened.current = true; setParams(p => { const n = new URLSearchParams(p); n.set('doc', id); return n }, { replace: again, preventScrollReset: true }) }
-  const hide = () => { if (opened.current) { opened.current = false; navigate(-1) } else setParams(p => { const n = new URLSearchParams(p); n.delete('doc'); return n }, { replace: true }) }
   const pdf = d => downloadDocument(d, { clients, locations }).then(reload, err => toast.error(say(err, 'The PDF did not open.')))
 
   return (
@@ -108,7 +104,7 @@ export default function DocumentsPage() {
           <ShowMore left={left} more={more} />
         </>}
       </>}
-      <DocumentDrawer doc={docs.find(d => d.id === params.get('doc')) ?? null} onClose={hide} invoices={invoices} payments={payments} onPay={setPaying} onChanged={reload} onOpen={show} />
+      <DocumentDrawer doc={docs.find(d => d.id === docId) ?? null} onClose={hide} invoices={invoices} payments={payments} onPay={setPaying} onChanged={reload} onOpen={show} />
       <DeliverModal open={delivering} onClose={() => setDelivering(false)} clientId={client || undefined} onDelivered={reload} />
       <RecordPaymentModal invoice={paying} onClose={() => setPaying(null)} invoices={invoices} payments={payments} onSaved={reload} />
     </>

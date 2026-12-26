@@ -7,6 +7,7 @@ import Select from '@/components/ui/Select'
 import Textarea from '@/components/ui/Textarea'
 import { orNull, useForm } from '@/hooks/useForm'
 import { useLoad } from '@/hooks/useLoad'
+import { useMedia } from '@/hooks/useMedia'
 import { useToast } from '@/context/ToastContext'
 import { today } from '@/lib/dates'
 import { formatLKR } from '@/lib/format'
@@ -16,6 +17,7 @@ import { EXPENSE_CATEGORIES, recentDescriptions, saveExpense } from '../api'
 export default function ExpenseFormModal({ open, onClose, expense, projectId, day, onSaved }) {
   const toast = useToast()
   const list = useId()
+  const touch = useMedia('(pointer: coarse)') // phones put the list of earlier words right over the form
   const { data: projects = [] } = useLoad('projects', listProjects)
   const { data: earlier = [] } = useLoad('expenses:words', recentDescriptions)
   const f = useForm(open, () => ({
@@ -42,8 +44,8 @@ export default function ExpenseFormModal({ open, onClose, expense, projectId, da
   }
   return (
     <FormModal open={open} onClose={onClose} form={f} onSubmit={save} title={expense ? 'Edit expense' : 'Add expense'} submitLabel={expense ? 'Save' : 'Add expense'} width="lg">
-      <Input label="What for" list={list} {...f.field('description')} onChange={describe} />
-      <datalist id={list}>{earlier.map(x => <option key={x.description} value={x.description} />)}</datalist>
+      <Input label="What for" list={touch ? undefined : list} {...f.field('description')} onChange={describe} />
+      {!touch && <datalist id={list}>{earlier.map(x => <option key={x.description} value={x.description} />)}</datalist>}
       <div className="grid gap-4 sm:grid-cols-3">
         <Input label="Amount" type="number" min={0} step="0.01" prefix="LKR" placeholder="0.00" {...f.field('amount')} />
         <Select label="Category" options={EXPENSE_CATEGORIES.filter(c => c !== 'Salary' || expense?.category === 'Salary')} {...f.field('category')} />

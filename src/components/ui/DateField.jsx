@@ -37,7 +37,7 @@ const DateField = forwardRef(function DateField({ value = '', onChange, label, h
       {wiring => (
         <div ref={box} data-bad={error || unclear ? '' : undefined} data-disabled={disabled ? '' : undefined} className={cn('field field-h relative flex h-10 items-center gap-1 pl-3 pr-1', className)}>
           <input
-            {...rest} {...wiring} ref={input} type="text" name={name} disabled={disabled} required={required} readOnly={touch} placeholder={placeholder} autoComplete="off" spellCheck={false}
+            {...rest} {...(touch ? { 'aria-hidden': true, tabIndex: -1 } : wiring)} ref={input} type="text" name={name} disabled={disabled} required={required} readOnly={touch} placeholder={placeholder} autoComplete="off" spellCheck={false}
             value={typed ?? (value ? formatDate(value) : '')}
             onChange={e => { setTyped(e.target.value); setUnclear(false) }}
             onBlur={leave}
@@ -48,7 +48,7 @@ const DateField = forwardRef(function DateField({ value = '', onChange, label, h
             className="num h-full w-full min-w-0 bg-transparent outline-none disabled:cursor-not-allowed"
           />
           {touch
-            ? <><CalendarDays className="mr-2 h-4 w-4 shrink-0 text-soft" aria-hidden="true" /><input type="date" aria-label={label ?? 'Day'} value={value} min={min} max={max} disabled={disabled} onChange={e => give(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></>
+            ? <><CalendarDays className="mr-2 h-4 w-4 shrink-0 text-soft" aria-hidden="true" /><input type="date" {...wiring} aria-label={label ? undefined : 'Day'} value={value} min={min} max={max} disabled={disabled} onChange={e => give(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></>
             : <button type="button" disabled={disabled} aria-label={`Choose ${label ? label.toLowerCase() : 'a day'} in a calendar`} aria-haspopup="dialog" aria-expanded={open} className="btn h-8 w-8 text-soft hover:bg-well hover:text-ink" onMouseDown={e => e.preventDefault()} onClick={() => { leave(); setOpen(o => !o) }}><CalendarDays className="h-4 w-4" /></button>}
           <Calendar anchor={box} open={open} value={value} min={min} max={max} optional={!required && value} onPick={v => { give(v); setTyped(null); setOpen(false); input.current?.focus() }} onClose={() => { setOpen(false); input.current?.focus() }} onAway={() => setOpen(false)} />
         </div>

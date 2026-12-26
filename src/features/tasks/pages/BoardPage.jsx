@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { Plus, Rows3, Tags } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
@@ -18,7 +18,7 @@ import { useToast } from '@/context/ToastContext'
 import { useForm } from '@/hooks/useForm'
 import { useLoad } from '@/hooks/useLoad'
 import { useMedia } from '@/hooks/useMedia'
-import { useTitle } from '@/hooks/usePage'
+import { usePanel, useTitle } from '@/hooks/usePage'
 import { count } from '@/lib/format'
 import { say } from '@/lib/errors'
 import { createColumn, createTask, deleteColumn, deleteTask, loadBoard, moveTask, orderColumns, renameColumn, setLabel, setPeople, setPositions, updateTask } from '../api'
@@ -55,7 +55,7 @@ export default function BoardPage() {
   const navigate = useNavigate(), toast = useToast(), { user } = useAuth()
   const phone = useMedia('(max-width: 767px)')
   const { data, error, loading, reload, set } = useLoad(`board:${slug}`, () => loadBoard(slug))
-  const [params, setParams] = useSearchParams()
+  const [taskId, openTask, hide] = usePanel('task')
   const [filter, setFilter] = useState(NO_FILTER)
   const [small, setSmall] = useState(() => localStorage.getItem(SMALL) === 'compact')
   const [drag, setDrag] = useState(null)   // { type, id } while something is in the air
@@ -66,7 +66,6 @@ export default function BoardPage() {
   const [newColumn, setNewColumn] = useState(false)
   const [removing, setRemoving] = useState(null) // { task } or { column }
   const [busy, setBusy] = useState(false)
-  const opened = useRef(false)
 
   const { project, columns = [], tasks = [], labels = [], people = [] } = data ?? {}
   useTitle(project ? `${project.name}, board` : 'Board')
@@ -76,15 +75,14 @@ export default function BoardPage() {
 
   const visible = useMemo(() => filterTasks(tasks, filter, user?.id), [tasks, filter, user?.id])
   const filtered = Object.values(filter).some(Boolean)
-  const open = tasks.find(t => t.id === params.get('task')) ?? null
+  const open = tasks.find(t => t.id === taskId) ?? null
   const column = columns.find(c => c.id === tab) ?? columns[0]
 
   if (error && !data) return <LoadError error={error} onRetry={reload} what="the board" />
   if (data && !project) return <NotFoundPage title="This project is not here" to="/projects" label="See all projects">It may have been deleted or renamed.</NotFoundPage>
 
   // ---- opening a task: it is in the address, so it can be shared, and Back closes it on a phone
-  const show = t => { opened.current = true; setParams(p => { const q = new URLSearchParams(p); q.set('task', t.id); return q }, { preventScrollReset: true }) }
-  const hide = () => { if (opened.current) { opened.current = false; navigate(-1) } else setParams(p => { const q = new URLSearchParams(p); q.delete('task'); return q }, { replace: true }) }
+  const show = t => openTask(t.id)
 
   // ---- changes show at once and are taken back when the server refuses
   const patch = (id, values) => set(d => ({ ...d, tasks: d.tasks.map(t => (t.id === id ? { ...t, ...values } : t)) }))

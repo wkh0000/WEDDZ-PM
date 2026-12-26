@@ -16,8 +16,10 @@ export const listMonthExpenses = ({ year, month }) => fetchAll(() => supabase
 
 /** What people wrote before, newest first: typing it again is quicker with a suggestion. */
 export async function recentDescriptions() {
-  const rows = ok(await supabase.from('expenses').select('description, category').is('salary_id', null).order('created_at', { ascending: false }).limit(200))
-  return [...new Map(rows.map(r => [r.description.trim().toLowerCase(), r])).values()].slice(0, 60)
+  const rows = ok(await supabase.from('expenses').select('description, category').is('salary_id', null).neq('category', 'Salary').order('created_at', { ascending: false }).limit(200))
+  const newest = new Map()
+  for (const r of rows) { const key = r.description.trim().toLowerCase(); if (!newest.has(key)) newest.set(key, r) }
+  return [...newest.values()].slice(0, 60)
 }
 
 const BUCKET = 'invoice-receipts'
