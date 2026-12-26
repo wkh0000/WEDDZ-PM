@@ -202,7 +202,7 @@ function Comments({ list, me, taskId, put, attempt, onRemove }) {
           <li key={c.id} className="flex gap-3">
             <Avatar name={c.author?.full_name} src={c.author?.avatar_url} size="sm" />
             <div className="min-w-0 flex-1">
-              <p className="text-sm"><span className="font-semibold">{c.author?.full_name || 'Somebody who left'}</span> <time dateTime={c.created_at} className="num ml-1 text-soft">{formatDateTime(c.created_at)}</time></p>
+              <p className="text-sm"><span className="font-semibold">{c.author ? c.author.full_name || 'No name yet' : 'Somebody who left'}</span> <time dateTime={c.created_at} className="num ml-1 text-soft">{formatDateTime(c.created_at)}</time></p>
               <p className="mt-0.5 whitespace-pre-wrap">{c.body}</p>
             </div>
             {c.author_id === me?.id && <IconButton icon={Trash2} size="sm" label="Delete your comment" onClick={() => onRemove(c)} />}

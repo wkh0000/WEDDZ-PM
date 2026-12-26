@@ -196,7 +196,7 @@ export default function BoardPage() {
         )}
 
       <TaskDrawer task={open} onClose={hide} columns={columns} people={people} labels={labels} onChange={change} onPeople={changePeople} onLabel={changeLabel} onMove={(t, id) => move(t, id)} onLabels={() => setLabelsOpen(true)} onDelete={task => setRemoving({ task })} />
-      <LabelsModal open={labelsOpen} onClose={() => setLabelsOpen(false)} projectId={project?.id} labels={labels} tasks={tasks} onChange={list => set(d => ({ ...d, labels: list, tasks: d.tasks.map(t => ({ ...t, labels: t.labels.filter(l => list.some(x => x.id === l.id)) })) }))} />
+      <LabelsModal open={labelsOpen} onClose={() => setLabelsOpen(false)} projectId={project?.id} labels={labels} tasks={tasks} onChange={list => set(d => ({ ...d, labels: list, tasks: d.tasks.map(t => ({ ...t, labels: t.labels.map(l => list.find(x => x.id === l.id)).filter(Boolean) })) }))} />
       <ColumnName
         open={newColumn || !!removing?.rename} column={removing?.rename} onClose={() => { setNewColumn(false); setRemoving(null) }}
         onSave={async name => {

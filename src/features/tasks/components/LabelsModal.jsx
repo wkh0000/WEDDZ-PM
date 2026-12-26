@@ -6,7 +6,7 @@ import Modal from '@/components/ui/Modal'
 import { useToast } from '@/context/ToastContext'
 import { count } from '@/lib/format'
 import { say } from '@/lib/errors'
-import { createLabel, deleteLabel } from '../api'
+import { createLabel, deleteLabel, updateLabel } from '../api'
 
 const COLORS = [['#D92D3A', 'Red'], ['#C2620E', 'Orange'], ['#B7791F', 'Yellow'], ['#0E8A5F', 'Green'], ['#0E8A8A', 'Teal'], ['#2B6CE0', 'Blue'], ['#7A4FD0', 'Purple'], ['#5B6475', 'Grey']]
 
@@ -24,6 +24,13 @@ export default function LabelsModal({ open, onClose, projectId, labels, tasks, o
     catch (err) { toast.error(say(err, 'The label was not added.')) }
     finally { setBusy(false) }
   }
+  /** The name in the list is a field: change it and leave it. */
+  async function rename(l, e) {
+    const next = e.target.value.trim()
+    if (!next || next === l.name) { e.target.value = l.name; return }
+    try { await updateLabel(l.id, { name: next }); onChange(labels.map(x => (x.id === l.id ? { ...x, name: next } : x))) }
+    catch (err) { e.target.value = l.name; toast.error(say(err, 'The label was not renamed.')) }
+  }
   async function remove() {
     setBusy(true)
     try { await deleteLabel(removing.id); onChange(labels.filter(l => l.id !== removing.id)); setRemoving(null) }
@@ -36,7 +43,7 @@ export default function LabelsModal({ open, onClose, projectId, labels, tasks, o
       <Modal open={open} onClose={onClose} title="Labels" description="For sorting the tasks of this project your own way." width="sm">
         {labels.length > 0 && (
           <ul className="mb-5 divide-y divide-line border-y border-line">
-            {labels.map(l => <li key={l.id} className="flex items-center gap-3 py-1"><i className="h-3 w-3 rounded-[3px]" style={{ background: l.color }} /><span className="min-w-0 flex-1 truncate">{l.name}</span><IconButton icon={Trash2} label={`Delete ${l.name}`} onClick={() => setRemoving(l)} /></li>)}
+            {labels.map(l => <li key={l.id} className="flex items-center gap-2 py-1"><i className="h-3 w-3 shrink-0 rounded-[3px]" style={{ background: l.color }} /><input defaultValue={l.name} aria-label={`Name of the label ${l.name}`} onBlur={e => rename(l, e)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} className="h-8 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 outline-none transition-colors hover:border-line focus:border-accent" /><IconButton icon={Trash2} label={`Delete ${l.name}`} onClick={() => setRemoving(l)} /></li>)}
           </ul>
         )}
         <form onSubmit={add}>

@@ -59,7 +59,7 @@ export default function DashboardPage() {
                         <div className="text-sm text-soft">{customerName(p.customer) ?? 'Our own'}</div>
                       </TD>
                       <TD><ProjectStatus status={p.status} /></TD>
-                      <TD at="value" align="right">{Number(p.budget) ? <Money value={p.budget} /> : <span className="text-soft">—</span>}</TD>
+                      <TD at="value" align="right">{Number(p.budget) ? <Money value={p.budget} /> : <span className="text-soft max-sm:hidden">—</span>}</TD>
                     </TR>
                   ))}
                 </TBody>

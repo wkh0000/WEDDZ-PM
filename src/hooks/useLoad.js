@@ -6,8 +6,6 @@ const age = new Map()
 
 /** Called on sign-out: nothing of one person may be shown to the next. */
 export const forgetAll = () => { kept.clear(); age.clear() }
-/** After a change elsewhere: the next visit waits for fresh data instead of showing the old. */
-export const forget = start => { for (const k of kept.keys()) if (k.startsWith(start)) { kept.delete(k); age.delete(k) } }
 
 /** Something changed the data behind the back of the open page, such as the assistant: everything on screen loads again. */
 export const everythingChanged = () => { forgetAll(); dispatchEvent(new Event('weddzpm:changed')) }

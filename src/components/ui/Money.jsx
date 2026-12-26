@@ -9,7 +9,7 @@ export default function Money({ value, signed = false, className }) {
   return (
     <span className={cn('num', className)}>
       {n < 0 && !zero ? '−' : signed && n > 0 ? '+' : ''}
-      <span className="money-cur">LKR </span>{whole}<span className="money-cents">.{cents}</span>
+      <span className="money-cur">LKR </span><span className="whitespace-nowrap">{whole}<span className="money-cents">.{cents}</span></span>
     </span>
   )
 }

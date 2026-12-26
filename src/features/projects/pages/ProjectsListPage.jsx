@@ -71,7 +71,7 @@ export default function ProjectsListPage() {
                     </TD>
                     <TD><ProjectStatus status={p.status} /></TD>
                     <TD className="num">{formatSpan(p.start_date, p.end_date)}</TD>
-                    <TD at="value" align="right">{Number(p.budget) ? <Money value={p.budget} /> : <span className="text-soft">—</span>}</TD>
+                    <TD at="value" align="right">{Number(p.budget) ? <Money value={p.budget} /> : <span className="text-soft max-sm:hidden">—</span>}</TD>
                   </TR>
                 ))}
               </TBody>

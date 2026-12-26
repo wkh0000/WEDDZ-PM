@@ -18,8 +18,8 @@ export function StatusMark({ mark = 'open', tone = 'plain', className }) {
 
 export default function Status({ mark, tone = 'plain', children, className }) {
   return (
-    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap font-medium', tones[tone], className)}>
-      <StatusMark mark={mark} tone={tone} />{children}
+    <span className={cn('inline-flex items-baseline gap-1.5 whitespace-nowrap font-medium', tones[tone], className)}>
+      <StatusMark mark={mark} tone={tone} className="self-center" />{children}
     </span>
   )
 }

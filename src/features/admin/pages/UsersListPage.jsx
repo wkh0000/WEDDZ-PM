@@ -42,7 +42,7 @@ export default function UsersListPage() {
                 <TR key={p.id} onOpen={() => setEditing(p)}>
                   <TD at="title">
                     <div className="flex items-center gap-3">
-                      <Avatar name={p.full_name || p.email} src={p.avatar_url} size="sm" />
+                      <Avatar name={p.full_name || p.email} src={p.avatar_url} size="sm" className="face" />
                       <div className="min-w-0"><span className="font-medium">{p.full_name || 'No name yet'}</span>{p.id === user?.id && <span className="text-soft"> (you)</span>}<div className="text-sm text-soft [overflow-wrap:anywhere]">{p.email}</div></div>
                     </div>
                   </TD>

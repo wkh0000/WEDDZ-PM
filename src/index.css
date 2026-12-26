@@ -79,6 +79,8 @@
   /* ---- letters ---- */
   .wide { font-stretch: 112%; letter-spacing: -0.015em; }
   .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* What stands in a grid never makes it wider than its place, such as a list with very long choices. */
+  :where(.grid) > * { min-width: 0; }
   .money-cur, .money-cents { @apply text-soft font-normal; }
   .money-cents { font-size: .92em; }
 
@@ -135,8 +137,8 @@
   .tbl [data-num] { @apply text-right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tbl [data-mid] { @apply text-center; }
   .tbl .money-cur { display: none; }
-  /* Something to press is at least 24px high, also when the words are small. */
-  .tbl td :is(a, button):not(.btn, [role]) { display: inline-block; padding-block: 3px; }
+  /* Something to press is at least 24px high, also when the words are small. Weak on purpose: any class wins. */
+  :where(.tbl td :not(.btn, [role])):is(a, button) { display: inline-block; line-height: 24px; }
   .tbl tr[data-link] { cursor: pointer; }
   @media (hover: hover) and (pointer: fine) { .tbl tr[data-link]:hover td { background: rgb(var(--side) / .7); } }
   .tbl tfoot td { @apply h-11 border-b-0 border-t border-ink font-semibold; }
@@ -158,19 +160,22 @@
   @media (max-width: 639px) {
     .tbl, .tbl tbody, .tbl tfoot { display: block; }
     .tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .tbl tr {
-      @apply relative flex flex-wrap items-baseline gap-x-2 border-b border-line py-3;
-    }
+    .tbl tr { @apply relative flex flex-wrap items-baseline gap-x-3 border-b border-line py-3; }
     .tbl tbody tr:last-child { @apply border-b-0; }
-    .tbl tr:has(> [data-at='end']) { @apply pr-11; }
-    .tbl td { @apply block h-auto border-0 p-0 text-left; background: none !important; }
-    .tbl td:not([data-at]) { @apply text-sm text-soft; order: 3; }
-    .tbl [data-at='title'] { @apply min-w-0 text-base; flex: 1 1 55%; order: 1; }
-    .tbl [data-at='value'] { @apply text-base text-right; order: 2; margin-left: auto; }
-    .tbl [data-at='break'] { @apply text-sm text-soft; order: 3; flex-basis: 100%; }
+    .tbl tr::before { content: ''; order: 3; flex-basis: 100%; } /* the details start on a line of their own */
+    .tbl td, .tbl tfoot td { @apply block h-auto border-0 p-0 text-left; background: none !important; }
+    .tbl td:not([data-at]) { @apply text-sm text-soft; order: 4; }
+    .tbl [data-at='title'], .tbl [data-at='value'] { @apply self-start text-base leading-6; }
+    .tbl [data-at='title'] { @apply min-w-0; flex: 1 1 45%; order: 1; overflow-wrap: anywhere; }
+    .tbl [data-at='value'] { @apply ml-auto text-right; order: 2; }
+    .tbl tr:has([data-at='value'] .field) > [data-at='title'] { @apply self-center; }
+    .tbl [data-at='break'] { @apply text-sm text-soft; order: 4; flex-basis: 100%; }
     .tbl [data-at='end'] { position: absolute; right: -6px; top: 4px; }
+    .tbl tr:has(> [data-at='end']:not(:empty)) { @apply pr-11; }
     .tbl [data-at='hide'], .tbl td:empty { display: none; }
-    .tbl td:not([data-at]):not(:empty) ~ td:not([data-at]):not(:empty)::before { content: '\2009'; }
+    /* A face stands in a column of its own, so that everything about the person lines up. */
+    .tbl .face { position: absolute; left: 0; top: 15px; }
+    .tbl tr:has(.face) { @apply pl-11; }
     .tbl .money-cur { display: inline; }
     .tbl tfoot tr { @apply border-b-0 border-t border-ink; }
   }

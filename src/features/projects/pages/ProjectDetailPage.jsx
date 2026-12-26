@@ -10,9 +10,10 @@ import { RowMenu } from '@/components/ui/DropdownMenu'
 import EmptyState, { LoadError } from '@/components/ui/EmptyState'
 import Money from '@/components/ui/Money'
 import { Tabs } from '@/components/ui/Tabs'
-import { Table, TBody, TD, TFoot, TH, THead, TR } from '@/components/ui/Table'
+import { ShowMore, Table, TBody, TD, TFoot, TH, THead, TR } from '@/components/ui/Table'
 import { useToast } from '@/context/ToastContext'
 import { useLoad } from '@/hooks/useLoad'
+import { useMore } from '@/hooks/useMore'
 import { useTitle, useUrlState } from '@/hooks/usePage'
 import { formatDate, formatSpan } from '@/lib/format'
 import { isUuid } from '@/lib/slug'
@@ -37,6 +38,7 @@ export default function ProjectDetailPage() {
   const { slug } = useParams()
   const navigate = useNavigate(), toast = useToast()
   const { data, error, loading, reload } = useLoad(`project:${slug}`, () => load(slug))
+  const invoices = useMore(data?.invoices ?? [], slug), expenses = useMore(data?.expenses ?? [], slug)
   const [tab, setTab] = useUrlState('tab', 'phases')
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -84,11 +86,11 @@ export default function ProjectDetailPage() {
           {tab === 'phases' && <PhasesTab projectId={p.id} />}
           {tab === 'documents' && <DocumentsTab projectId={p.id} />}
           {tab === 'updates' && <ProjectUpdatesLog projectId={p.id} />}
-          {tab === 'invoices' && (!data.invoices.length ? <EmptyState title="No invoices for this project" action={<Button variant="subtle" to={`/invoices?new=1&project=${p.id}`}>New invoice</Button>} /> : (
+          {tab === 'invoices' && (!data.invoices.length ? <EmptyState title="No invoices for this project" action={<Button variant="subtle" to={`/invoices?new=1&project=${p.id}`}>New invoice</Button>} /> : (<>
             <Table label="Invoices">
               <THead><TH>Number</TH><TH>Status</TH><TH>Issued</TH><TH>Due</TH><TH align="right">Total (LKR)</TH></THead>
               <TBody>
-                {data.invoices.map(i => (
+                {invoices.shown.map(i => (
                   <TR key={i.id} to={`/invoices/${i.invoice_no}`}>
                     <TD at="title"><Link to={`/invoices/${i.invoice_no}`} className="num font-medium">{i.invoice_no}</Link></TD>
                     <TD><InvoiceStatus invoice={i} /></TD>
@@ -100,12 +102,13 @@ export default function ProjectDetailPage() {
               </TBody>
               <TFoot><TR><TD at="title">Paid</TD><TD at="hide" /><TD at="hide" /><TD at="hide" /><TD at="value" align="right"><Money value={paid} /></TD></TR></TFoot>
             </Table>
-          ))}
-          {tab === 'expenses' && (!data.expenses.length ? <EmptyState title="Nothing spent on this project yet" action={<Button variant="subtle" to={`/expenses?new=1&project=${p.id}`}>Add expense</Button>} /> : (
+            <ShowMore left={invoices.left} more={invoices.more} />
+          </>))}
+          {tab === 'expenses' && (!data.expenses.length ? <EmptyState title="Nothing spent on this project yet" action={<Button variant="subtle" to={`/expenses?new=1&project=${p.id}`}>Add expense</Button>} /> : (<>
             <Table label="Expenses">
               <THead><TH>What for</TH><TH>Category</TH><TH>Day</TH><TH align="right">Amount (LKR)</TH></THead>
               <TBody>
-                {data.expenses.map(e => (
+                {expenses.shown.map(e => (
                   <TR key={e.id}>
                     <TD at="title">{e.description}</TD>
                     <TD>{e.category}</TD>
@@ -116,7 +119,8 @@ export default function ProjectDetailPage() {
               </TBody>
               <TFoot><TR><TD at="title">Total</TD><TD at="hide" /><TD at="hide" /><TD at="value" align="right"><Money value={spent} /></TD></TR></TFoot>
             </Table>
-          ))}
+            <ShowMore left={expenses.left} more={expenses.more} />
+          </>))}
         </div>
       </>}
 

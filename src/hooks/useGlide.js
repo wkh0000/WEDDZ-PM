@@ -15,6 +15,12 @@ export function useGlide(value, chosen) {
       mark.dataset.to = move && from.current !== null ? (left > from.current ? 'right' : 'left') : ''
       mark.style.setProperty('--l', `${left}px`)
       mark.style.setProperty('--r', `${mark.offsetWidth - left - item.offsetWidth}px`)
+      // A row that is longer than the screen follows the choice and puts it in the middle.
+      const box = row.parentElement
+      if (move && box.scrollWidth > box.clientWidth) {
+        const still = from.current === null || matchMedia('(prefers-reduced-motion: reduce)').matches
+        box.scrollTo({ left: item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2, behavior: still ? 'auto' : 'smooth' })
+      }
       from.current = left
     }
     place(true)

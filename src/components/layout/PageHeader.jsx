@@ -7,8 +7,8 @@ export default function PageHeader({ title, description, actions, status, back, 
   return (
     <header className={cn('mb-5', className)}>
       {back && (
-        <Link to={back.to} className="-ml-1.5 mb-1 inline-flex min-h-7 items-center gap-0.5 rounded pr-1.5 text-sm text-soft hover:text-ink">
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />{back.label}
+        <Link to={back.to} className="-ml-1.5 mb-1 inline-flex min-h-7 max-w-full items-center gap-0.5 rounded pr-1.5 text-sm text-soft hover:text-ink">
+          <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="truncate">{back.label}</span>
         </Link>
       )}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">

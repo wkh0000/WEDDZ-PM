@@ -15,7 +15,7 @@ import { invoiceTotals } from '../lib/totals'
 import InvoiceLineItems, { emptyLine } from './InvoiceLineItems'
 import { INVOICE_STATUSES } from './InvoiceStatusBadge'
 
-const formLines = items => items.map(i => ({ description: i.description, quantity: String(Number(i.quantity)), unit_price: String(Number(i.unit_price)), amount: String(Number(i.amount)) }))
+const formLines = items => items.map(i => ({ description: i.description, quantity: String(Number(i.quantity)), unit_price: String(Number(i.unit_price)), amount: String(Number(i.amount)), minus: Number(i.amount) < 0 }))
 
 /**
  * invoice: the one to change (at least its id), or nothing for a new one.
@@ -63,7 +63,7 @@ export default function InvoiceFormModal({ open, onClose, invoice, start, onSave
         customer_id: !v.customer_id && 'Who is this invoice for?', issue_date: !v.issue_date && 'Choose the day of the invoice.',
         due_date: v.due_date && v.due_date < v.issue_date && 'This is before the day of the invoice.',
         paid_on: v.status === 'paid' && !v.paid_on && 'When was it paid?', tax_rate: Number(v.tax_rate) > 100 && 'At most 100%.',
-        items: !used.length ? 'Add at least one line.' : used.some(i => !i.description.trim()) && 'Every line needs a few words about what it is for.'
+        items: !used.length ? 'Add at least one line.' : used.some(i => !i.description.trim()) ? 'Every line needs a few words about what it is for.' : invoiceTotals(used, v.tax_rate).total < 0 && 'The discount is bigger than the invoice.'
       }
     },
     async v => {

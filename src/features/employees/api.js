@@ -1,6 +1,5 @@
 import { supabase } from '@/lib/supabase'
 import { generateUniqueSlug } from '@/lib/slug'
-import { fetchAll } from '@/lib/fetchAll'
 import { today } from '@/lib/dates'
 import { round2 } from '@/features/inventory/lib/money'
 

@@ -74,12 +74,8 @@ export async function listCustomerProjects(customerId) {
   return data
 }
 
-export async function listCustomerInvoices(customerId) {
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('id, invoice_no, status, total, issue_date, due_date, paid_at')
-    .eq('customer_id', customerId)
-    .order('issue_date', { ascending: false })
-  if (error) throw error
-  return data
-}
+export const listCustomerInvoices = customerId => fetchAll(() => supabase
+  .from('invoices')
+  .select('id, invoice_no, status, total, issue_date, due_date, paid_at')
+  .eq('customer_id', customerId)
+  .order('issue_date', { ascending: false }).order('id'))

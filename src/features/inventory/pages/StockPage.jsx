@@ -48,7 +48,7 @@ export default function StockPage() {
             rows: rows.map(p => ({ n: p.name, c: p.sku ?? '', p: p.is_free ? 'Free' : p.price == null ? '—' : formatNumber(p.price), s: String(p.site), ...Object.fromEntries([...offices, ...vans].map(l => [l.id, String(onHand(stock, p.id, l.id))])) })),
             summary: [{ label: 'Office stock at selling price', value: formatLKR(rows.reduce((s, p) => s + p.office * Number(p.price ?? 0), 0)) }]
           })} />
-          {can.manage && <Button variant="subtle" to="/inventory/reconciliation?new=1" leftIcon={<ClipboardCheck className="h-4 w-4" />}>Count stock</Button>}
+          {can.manage && <Button variant="subtle" to="/inventory/reconciliation?new=1" leftIcon={<ClipboardCheck className="h-4 w-4" />}><span>Count<span className="max-sm:hidden"> stock</span></span></Button>}
           {can.manage && <Button leftIcon={<PackagePlus className="h-4 w-4" />} onClick={() => setMoving({ type: 'PURCHASE' })}>Receive stock</Button>}
         </>}
       />

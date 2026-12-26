@@ -56,13 +56,21 @@ export const NumberField = forwardRef(function NumberField({ value, onChange, on
     setTyping(t)
     onChange?.({ target: { value: t === '-' || t === '.' ? '' : t, name: props.name } })
   }
+  // The plain number, all of it chosen, so that the next key replaces it. At once, not with the next drawing,
+  // or a fast start would land between the commas; and again after the click has put its cursor.
+  function start(e) {
+    const el = e.target, plain = String(value ?? '')
+    el.value = plain; el.select(); setTyping(plain)
+    requestAnimationFrame(() => el.select())
+    onFocus?.(e)
+  }
   return (
     <TextField
       ref={ref} {...props} type="text" inputMode={whole ? 'numeric' : 'decimal'} autoComplete="off"
       className={cn('num', align === 'right' && 'text-right', className)}
       value={typing ?? group(value)}
       onChange={change}
-      onFocus={e => { setTyping(String(value ?? '')); const el = e.target; requestAnimationFrame(() => el.select()); onFocus?.(e) }}
+      onFocus={start}
       onBlur={e => { setTyping(null); onBlur?.(e) }}
     />
   )

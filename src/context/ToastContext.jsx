@@ -8,7 +8,10 @@ import { IconButton } from '@/components/ui/Button'
 const ToastContext = createContext(null)
 const looks = { success: ['done', 'good'], error: ['late', 'bad'], warning: ['late', 'warn'], info: ['open', 'blue'] }
 
-/** Short messages after something happened. Errors stay longer, and nothing leaves while the mouse is on it. */
+/**
+ * Short messages after something happened. Errors stay longer, and nothing leaves while the mouse is on it.
+ * Bottom left, because the buttons of dialogs and drawers are at the bottom right.
+ */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const next = useRef(0)
@@ -24,8 +27,8 @@ export function ToastProvider({ children }) {
       const id = ++next.current
       const item = { type: 'info', ...toast, id }
       item.duration ??= item.type === 'error' || item.action ? 9000 : 4500
-      // The same words again replace the old message instead of piling up.
-      setToasts(all => [...all.filter(t => t.message !== item.message), item].slice(-3))
+      // The newest "saved" takes the place of the one before, and the same words never stand there twice.
+      setToasts(all => [...all.filter(t => t.message !== item.message && (t.type !== 'success' || t.action)), item].slice(-3))
       return id
     }
     const of = type => (message, more) => show({ ...more, type, message })
@@ -36,7 +39,7 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={api}>
       {children}
       {createPortal(
-        <div data-layer="" role="region" aria-label="Messages" className="no-print pointer-events-none fixed inset-x-3 bottom-[calc(84px+env(safe-area-inset-bottom))] z-toast flex flex-col items-center gap-2 md:inset-x-auto md:bottom-5 md:right-5 md:items-end">
+        <div data-layer="" role="region" aria-label="Messages" className="no-print pointer-events-none fixed inset-x-3 bottom-[calc(84px+env(safe-area-inset-bottom))] z-toast flex flex-col items-center gap-2 md:inset-x-auto md:bottom-5 md:left-5 md:items-start">
           <div aria-live="polite" className="contents">{toasts.filter(t => t.type !== 'error').map(t => <Toast key={t.id} toast={t} dismiss={dismiss} />)}</div>
           <div aria-live="assertive" className="contents">{toasts.filter(t => t.type === 'error').map(t => <Toast key={t.id} toast={t} dismiss={dismiss} />)}</div>
         </div>, document.body)}

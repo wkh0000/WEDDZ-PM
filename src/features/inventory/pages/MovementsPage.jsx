@@ -45,8 +45,8 @@ export default function MovementsPage() {
           <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setMoving({ type: 'TRANSFER_TO_VEHICLE', product: f.productId })}>Record a movement</Button>
         </>}
       />
-      <div className="mb-3 grid gap-2 sm:flex sm:flex-wrap">
-        <Select small hideLabel label="Product" value={f.productId ?? ''} onChange={set('product')} placeholder="All products" wrapClassName="sm:w-72" options={products.filter(p => p.is_stock).map(p => ({ value: p.id, label: p.name }))} />
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <Select small hideLabel label="Product" value={f.productId ?? ''} onChange={set('product')} placeholder="All products" wrapClassName="max-sm:col-span-2 sm:w-72" options={products.filter(p => p.is_stock).map(p => ({ value: p.id, label: p.name }))} />
         <Select small hideLabel label="Place" value={f.locationId ?? ''} onChange={set('location')} placeholder="All places" wrapClassName="sm:w-52" options={locations.map(l => ({ value: l.id, label: l.name }))} />
         <Select small hideLabel label="What happened" value={f.type ?? ''} onChange={set('type')} placeholder="Everything" wrapClassName="sm:w-48" options={Object.entries(MOVEMENT_TYPES).map(([value, t]) => ({ value, label: t.label }))} />
         {any && <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>Show all</Button>}

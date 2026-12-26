@@ -29,7 +29,8 @@ export async function loadBoard(slug) {
     by('task_columns').order('position').order('created_at').then(ok), fetchAll(() => by('tasks', TASK).order('position').order('id')), by('task_labels').order('name').then(ok),
     supabase.from('profiles').select('id,full_name,email,avatar_url,active,role').order('full_name').then(ok)
   ])
-  return { project, columns, tasks: tasks.map(tidy), labels, people: people.map(p => ({ ...p, full_name: p.full_name || p.email })) }
+  const team = people.map(p => ({ ...p, full_name: p.full_name || p.email })), known = new Map(team.map(p => [p.id, p]))
+  return { project, columns, tasks: tasks.map(tidy).map(t => ({ ...t, assignees: t.assignees.map(p => known.get(p.id) ?? p) })), labels, people: team }
 }
 
 // ---------- columns ----------

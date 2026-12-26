@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { FileDown, Pencil, Phone, Plus, Printer, Trash2, Undo2, X } from 'lucide-react'
+import { FileDown, Pencil, Plus, Printer, Trash2, Undo2, X } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import PhoneLink from '@/components/ui/PhoneLink'
 import NotFoundPage from '@/components/NotFoundPage'
 import Button, { IconButton } from '@/components/ui/Button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
@@ -164,7 +165,7 @@ export default function DeploymentDetailPage() {
                 <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
                   <div className="min-w-0 flex-1 basis-60">
                     <div className="font-medium">{s.name}</div>
-                    <div className="flex flex-wrap items-center gap-x-3 text-sm text-soft">{s.manager_name}{s.manager_mobile && <a href={`tel:${s.manager_mobile.replace(/\s/g, '')}`} className="num inline-flex items-center gap-1 rounded text-link hover:underline"><Phone className="h-3.5 w-3.5" aria-hidden="true" />{s.manager_mobile}</a>}</div>
+                    <div className="flex flex-wrap items-center gap-x-3 text-sm text-soft">{s.manager_name}{s.manager_mobile && <PhoneLink icon number={s.manager_mobile} />}</div>
                   </div>
                   {mine.map(n => <Button key={n.id} size="sm" variant="ghost" leftIcon={<FileDown className="h-4 w-4" />} onClick={() => note(n)}>{n.doc_no}</Button>)}
                   {!closed && <Button size="sm" variant={mine.length ? 'subtle' : 'primary'} disabled={!onVan.length} onClick={() => setAsking({ site: s.id })}>{mine.length ? 'Deliver more' : 'Deliver here'}</Button>}

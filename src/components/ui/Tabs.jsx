@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { cn } from '@/lib/cn'
+import { whole } from '@/lib/format'
 import { useGlide } from '@/hooks/useGlide'
 
 function arrows(e, items, value, onChange) {
@@ -23,7 +24,7 @@ export function Tabs({ value, onChange, items, className, label = 'Parts of this
             key={v} type="button" role="tab" data-value={v} aria-selected={v === value} tabIndex={v === value ? 0 : -1} onClick={() => onChange(v)}
             className={cn('h-10 whitespace-nowrap rounded px-2.5 font-medium transition-colors focus-visible:[outline-offset:-3px]', v === value ? 'text-ink' : 'text-soft hover:text-ink')}
           >
-            {label}{count != null && <span className="num ml-1.5 font-normal text-soft">{count}</span>}
+            {label}{count != null && <span className="num ml-1.5 font-normal text-soft">{whole(count)}</span>}
           </button>
         ))}
         <span aria-hidden="true" className="glide inset-x-0 bottom-0 h-0.5 [--glide-r:0px] [--glide:rgb(var(--accent))]" />
@@ -43,7 +44,7 @@ export function Segmented({ value, onChange, items, label, className }) {
         {items.map(({ value: v, label, count }) => (
           <label key={v} className={cn('btn relative h-[30px] cursor-pointer rounded-[5px] px-3 focus-within:outline focus-within:outline-2 focus-within:outline-transparent has-[:focus-visible]:outline-accent', v === value ? 'text-ink' : 'text-soft hover:text-ink')}>
             <input type="radio" name={name} value={v} checked={v === value} onChange={() => onChange(v)} className="absolute inset-0 m-0 cursor-pointer opacity-0" />
-            {label}{count != null && <span className="num -ml-0.5 text-sm font-normal text-soft">{count}</span>}
+            {label}{count != null && <span className="num -ml-0.5 text-sm font-normal text-soft">{whole(count)}</span>}
           </label>
         ))}
       </div>

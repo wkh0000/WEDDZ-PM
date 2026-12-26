@@ -45,7 +45,7 @@ export default function ProductsPage() {
                 <TR key={p.id} onOpen={can.manage ? () => setForm(p) : undefined}>
                   <TD at="title">
                     {can.manage ? <button type="button" className="select-text rounded text-left font-medium" onClick={() => setForm(p)}>{p.name}</button> : <span className="font-medium">{p.name}</span>}
-                    <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">{!p.active && <Badge>Not sold any more</Badge>}{!p.is_stock && p.kind !== 'software' && <Badge>Not counted</Badge>}{p.dn_components?.length > 0 && <Badge>Set of {p.dn_components.length + 1}</Badge>}</span>
+                    {!p.active && <Badge className="ml-2">Not sold any more</Badge>}{!p.is_stock && p.kind !== 'software' && <Badge className="ml-2">Not counted</Badge>}{p.dn_components?.length > 0 && <Badge className="ml-2">Set of {p.dn_components.length + 1}</Badge>}
                     <div className="text-sm text-soft">{list([p.sku, p.brand_model])}</div>
                   </TD>
                   <TD>{p.category}</TD>

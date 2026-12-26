@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Pencil, Trash2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import PhoneLink from '@/components/ui/PhoneLink'
 import NotFoundPage from '@/components/NotFoundPage'
 import Button from '@/components/ui/Button'
 import DetailStrip from '@/components/ui/DetailStrip'
@@ -9,8 +10,9 @@ import { RowMenu } from '@/components/ui/DropdownMenu'
 import EmptyState, { LoadError } from '@/components/ui/EmptyState'
 import Money from '@/components/ui/Money'
 import { Section } from '@/components/ui/Card'
-import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
+import { ShowMore, Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Table'
 import { useLoad } from '@/hooks/useLoad'
+import { useMore } from '@/hooks/useMore'
 import { useTitle } from '@/hooks/usePage'
 import { count, formatDate } from '@/lib/format'
 import { isUuid } from '@/lib/slug'
@@ -31,6 +33,7 @@ export default function CustomerDetailPage() {
   const { slug } = useParams()
   const navigate = useNavigate()
   const { data, error, loading, reload } = useLoad(`customer:${slug}`, () => load(slug))
+  const invoices = useMore(data?.invoices ?? [], slug)
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(null)
   const c = data?.customer
@@ -52,7 +55,7 @@ export default function CustomerDetailPage() {
         </>}
       />
       <DetailStrip loading={loading} items={[
-        ['Phone', c?.phone && <a className="num text-link hover:underline" href={`tel:${c.phone.replace(/\s/g, '')}`}>{c.phone}</a>],
+        ['Phone', c?.phone && <PhoneLink number={c.phone} />],
         ['Email', c?.email && <a className="text-link hover:underline" href={`mailto:${c.email}`}>{c.email}</a>],
         ['Address', c?.address],
         ['Still to pay', c && <span className={late.length ? 'text-bad' : undefined}><Money value={owes} />{late.length > 0 && <span className="block text-sm font-normal">{count(late.length, 'invoice')} overdue</span>}</span>],
@@ -84,11 +87,11 @@ export default function CustomerDetailPage() {
         <Section id="invoices" title="Invoices" note={data?.invoices?.length ? String(data.invoices.length) : undefined}>
           {loading ? <TableBones cols={4} rows={3} />
             : !data.invoices.length ? <EmptyState title="No invoices yet" className="py-8" action={<Button variant="subtle" to={`/invoices?new=1&customer=${c.id}`}>New invoice</Button>} />
-            : (
+            : (<>
               <Table label="Invoices">
                 <THead><TH>Number</TH><TH>Status</TH><TH>Issued</TH><TH>Due</TH><TH align="right">Total (LKR)</TH></THead>
                 <TBody>
-                  {data.invoices.map(i => (
+                  {invoices.shown.map(i => (
                     <TR key={i.id} to={`/invoices/${i.invoice_no}`}>
                       <TD at="title"><Link to={`/invoices/${i.invoice_no}`} className="num font-medium">{i.invoice_no}</Link></TD>
                       <TD><InvoiceStatus invoice={i} /></TD>
@@ -99,7 +102,8 @@ export default function CustomerDetailPage() {
                   ))}
                 </TBody>
               </Table>
-            )}
+              <ShowMore left={invoices.left} more={invoices.more} />
+            </>)}
         </Section>
       </div>
 

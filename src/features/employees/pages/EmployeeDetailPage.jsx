@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { HandCoins, Pencil, Trash2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import PhoneLink from '@/components/ui/PhoneLink'
 import NotFoundPage from '@/components/NotFoundPage'
 import Button from '@/components/ui/Button'
 import { Section } from '@/components/ui/Card'
@@ -58,7 +59,7 @@ export default function EmployeeDetailPage() {
         ['Monthly salary', e && <Money value={e.base_salary} />],
         ['Employment', EMPLOYMENT_TYPES.find(t => t.value === e?.employment_type)?.label],
         ['Started', formatDate(e?.joined_on)],
-        ['Phone', e?.phone && <a className="num text-link hover:underline" href={`tel:${e.phone.replace(/\s/g, '')}`}>{e.phone}</a>],
+        ['Phone', e?.phone && <PhoneLink number={e.phone} />],
         ['Email', e?.email && <a className="text-link hover:underline" href={`mailto:${e.email}`}>{e.email}</a>],
         ['Advance to take off', open.length ? <Money value={sum(open, 'amount')} className="text-warn" /> : 'None']
       ]} />

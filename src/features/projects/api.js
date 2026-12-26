@@ -108,15 +108,11 @@ export async function addProjectUpdate(projectId, body) {
   return data
 }
 
-export async function listProjectInvoices(projectId) {
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('id, invoice_no, status, total, issue_date, due_date, paid_at')
-    .eq('project_id', projectId)
-    .order('issue_date', { ascending: false })
-  if (error) throw error
-  return data
-}
+export const listProjectInvoices = projectId => fetchAll(() => supabase
+  .from('invoices')
+  .select('id, invoice_no, status, total, issue_date, due_date, paid_at')
+  .eq('project_id', projectId)
+  .order('issue_date', { ascending: false }).order('id'))
 
 export const listProjectExpenses = projectId => fetchAll(() => supabase
   .from('expenses')

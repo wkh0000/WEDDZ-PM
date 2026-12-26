@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import PhoneLink from '@/components/ui/PhoneLink'
 import Button from '@/components/ui/Button'
 import DownloadPdfButton from '@/components/ui/DownloadPdfButton'
 import { RowMenu } from '@/components/ui/DropdownMenu'
@@ -58,7 +59,7 @@ export default function CustomersListPage() {
                   <TR key={c.id} to={`/customers/${c.slug}`}>
                     <TD at="title" className="sm:min-w-[150px]"><Link to={`/customers/${c.slug}`} className="font-medium">{c.name}</Link></TD>
                     <TD at="break">{c.company}</TD>
-                    <TD className="num">{c.phone && <a href={`tel:${c.phone.replace(/\s/g, '')}`} className="rounded text-link hover:underline">{c.phone}</a>}</TD>
+                    <TD className="num">{c.phone && <PhoneLink number={c.phone} />}</TD>
                     <TD at="break" className="[overflow-wrap:anywhere]">{c.email && <a href={`mailto:${c.email}`} className="rounded text-link hover:underline">{c.email}</a>}</TD>
                     <TD at="end" align="right">
                       <RowMenu label={`Actions for ${c.name}`} items={[

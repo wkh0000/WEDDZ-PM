@@ -86,7 +86,7 @@ export default function InvoiceDetailPage() {
       )}
       <DetailStrip loading={loading} items={[
         ['Bill to', c && <Link to={`/customers/${c.slug}`} className="text-link hover:underline">{c.company || c.name}</Link>],
-        ['Contact', c && <span className="font-normal">{list([c.company && c.name, c.phone?.replaceAll(' ', '\u00a0'), c.address], ', ') || c.email}</span>],
+        ['Contact', c && <span className="font-normal">{list([c.company && c.name, c.phone?.length > 18 ? c.phone : c.phone?.replaceAll(' ', '\u00a0'), c.address], ', ') || c.email}</span>],
         ['Date', formatDate(i?.issue_date)],
         i?.status === 'paid' ? ['Paid on', formatDate(dayOf(i.paid_at))] : ['Pay by', <span key="due" className={state === 'overdue' ? 'text-bad' : undefined}>{formatDate(i?.due_date)}</span>],
         ['Project', i?.project && <Link to={`/projects/${i.project.slug}`} className="text-link hover:underline">{i.project.name}</Link>]
@@ -100,8 +100,8 @@ export default function InvoiceDetailPage() {
               {data.items.map(it => (
                 <TR key={it.id}>
                   <TD at="title">{it.description}</TD>
-                  <TD align="right" className="max-sm:hidden">{Number(it.quantity).toLocaleString('en-LK')}</TD>
-                  <TD align="right" className="max-sm:hidden"><Money value={it.unit_price} /></TD>
+                  <TD at="hide" align="right">{Number(it.quantity).toLocaleString('en-LK')}</TD>
+                  <TD at="hide" align="right"><Money value={it.unit_price} /></TD>
                   <TD at="value" align="right"><Money value={it.amount} /></TD>
                   {Number(it.quantity) !== 1 && <TD at="break" className="sm:hidden">{Number(it.quantity).toLocaleString('en-LK')} × <Money value={it.unit_price} /></TD>}
                 </TR>
@@ -111,7 +111,7 @@ export default function InvoiceDetailPage() {
           </Table>
         )}
         {i && (
-          <dl className="ml-auto mt-1 w-full space-y-2 border-t border-ink px-3 pt-3 sm:w-80">
+          <dl className="ml-auto mt-1 w-full space-y-2 border-t border-ink pt-3 sm:w-80 sm:px-3">
             {Number(i.tax_amount) > 0 && <>
               <div className="flex justify-between"><dt className="text-soft">Subtotal</dt><dd><Money value={i.subtotal} /></dd></div>
               <div className="flex justify-between"><dt className="text-soft">Tax, {Number(i.tax_rate)}%</dt><dd><Money value={i.tax_amount} /></dd></div>

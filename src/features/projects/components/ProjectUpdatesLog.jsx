@@ -47,7 +47,7 @@ export default function ProjectUpdatesLog({ projectId }) {
               <li key={u.id} className="flex gap-3">
                 <Avatar name={u.author?.full_name} src={u.author?.avatar_url} size="sm" />
                 <div className="min-w-0">
-                  <p className="text-sm"><span className="font-semibold">{u.author?.full_name || 'Somebody who left'}</span> <time dateTime={u.created_at} className="num ml-1.5 text-soft">{formatDateTime(u.created_at)}</time></p>
+                  <p className="text-sm"><span className="font-semibold">{u.author ? u.author.full_name || 'No name yet' : 'Somebody who left'}</span> <time dateTime={u.created_at} className="num ml-1.5 text-soft">{formatDateTime(u.created_at)}</time></p>
                   <p className="mt-1 whitespace-pre-wrap">{u.body}</p>
                 </div>
               </li>

@@ -27,20 +27,6 @@ export function formatNumber(value) {
 }
 
 /**
- * Compact LKR for stat cards: 1.2M, 450K, 1.5B.
- */
-export function formatLKRCompact(value) {
-  const n = Number(value ?? 0)
-  if (!Number.isFinite(n)) return 'LKR 0'
-  const abs = Math.abs(n)
-  const sign = n < 0 ? '−' : ''
-  if (abs >= 1_000_000_000) return `${sign}LKR ${(abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`
-  if (abs >= 1_000_000)     return `${sign}LKR ${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (abs >= 1_000)         return `${sign}LKR ${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return `${sign}LKR ${abs.toFixed(0)}`
-}
-
-/**
  * Format a date as "6 May 2026". Accepts ISO string, Date, or null.
  */
 export function formatDate(value) {
@@ -78,22 +64,15 @@ export function formatMonth(year, month) {
   }
 }
 
-/**
- * Initials from a full name. "Wachindra Kasun" => "WK".
- */
+const TITLES = /^(mr|mrs|ms|miss|dr|prof|rev|ven|eng|jr|sr|ii|iii|iv)\.?$/i
+const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+/** The first letter as a person sees it: "සු" and "👩🏽‍💻" are one each, however many characters they take. */
+const firstLetter = word => [...letters.segment(word)].map(x => x.segment).find(x => /[\p{L}\p{N}]/u.test(x)) ?? ''
+/** @example initials('Mrs. Chandrani Alwis') => "CA" */
 export function initials(name) {
-  if (!name) return '?'
-  const parts = String(name).trim().split(/\s+/)
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-}
-
-/**
- * Truncate text to N chars with ellipsis.
- */
-export function truncate(text, max = 80) {
-  if (!text) return ''
-  return text.length > max ? text.slice(0, max - 1) + '…' : text
+  const words = String(name ?? '').trim().split(/\s+/).filter(w => firstLetter(w)), real = words.filter(w => !TITLES.test(w))
+  const use = real.length ? real : words
+  return [...new Set([use[0], use.at(-1)])].map(w => (w ? firstLetter(w) : '')).join('').toUpperCase() || '?'
 }
 
 /** "1 invoice", "3 invoices". */
@@ -115,3 +94,12 @@ export function formatSpan(start, end) {
   if (start && end) return `${day(start)} to ${day(end)}`
   return start ? `from ${day(start)}` : end ? `until ${day(end)}` : null
 }
+
+/** "+94 (0) 11 234 5678 ext. 12" => "tel:+94112345678;ext=12". Of two numbers it calls the first. */
+export function telHref(text) {
+  const [number, ext] = String(text).split(/[/,;]|\bor\b/i)[0].split(/\s*(?:ext\.?|x)\s*/i)
+  const digits = number.replace(/\(0\)/g, '').replace(/(?!^\+)\D/g, '')
+  return `tel:${digits}${ext ? `;ext=${ext.replace(/\D/g, '')}` : ''}`
+}
+/** 1318 => "1,318" */
+export const whole = n => (typeof n === 'number' ? n.toLocaleString('en-LK') : n)

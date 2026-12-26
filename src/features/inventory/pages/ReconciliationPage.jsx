@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { ClipboardCheck } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import Button from '@/components/ui/Button'
@@ -10,7 +10,7 @@ import { Table, TableBones, TBody, TD, TH, THead, TR } from '@/components/ui/Tab
 import { useLoad } from '@/hooks/useLoad'
 import { useNewParam } from '@/hooks/useNewParam'
 import { useTitle, useUrlState } from '@/hooks/usePage'
-import { count, formatDate, list } from '@/lib/format'
+import { count, formatDate } from '@/lib/format'
 import { listCountSheets, listMovements } from '../api'
 import { onHand } from '../lib/stock'
 import CountModal from '../components/CountModal'
@@ -60,7 +60,7 @@ export default function ReconciliationPage() {
           <div>{off ? <Status mark="late" tone="warn">{count(off, 'product')} of {rows.length} do not agree</Status> : <Status mark="done" tone="good">Everything agrees</Status>}</div>
           {data.sheets.length > 1 && <Select small hideLabel label="Which count" value={sheet.id} onChange={e => setId(e.target.value)} options={data.sheets.map(s => ({ value: s.id, label: `${formatDate(s.counted_on)}, ${locations.find(l => l.id === s.location_id)?.name ?? ''}` }))} wrapClassName="ml-auto w-60" />}
         </div>
-        <Table label="Stock count">
+        <Table label="Stock count" drop="7">
           <THead><TH>Product</TH>{usage ? <><TH align="right">Used</TH><TH align="right">On delivery notes</TH></> : <TH align="right">Expected</TH>}{!usage && <TH align="right">Counted</TH>}<TH>Difference</TH>{usage && <TH align="right">Left</TH>}<TH align="right">There now</TH>{usage && <TH>Documents</TH>}</THead>
           <TBody>
             {rows.map(r => (
@@ -71,7 +71,7 @@ export default function ReconciliationPage() {
                 <TD at="value">{r.diff == null ? <span className="text-soft">—</span> : r.diff === 0 ? <Status mark="done" tone="good">Agrees</Status> : <Status mark="late" tone={r.diff < 0 ? 'bad' : 'warn'}><span className="first-letter:uppercase">{verdict(r)}</span></Status>}</TD>
                 {usage && <TD align="right"><span className="sm:hidden">left </span>{r.left}</TD>}
                 <TD align="right"><span className="sm:hidden">now </span>{r.now}</TD>
-                {usage && <TD at="break" className="max-w-[230px] text-sm text-soft">{list(r.papers)}</TD>}
+                {usage && <TD at="break" className="text-sm text-soft sm:max-w-[230px]">{r.papers.map((n, i) => <Fragment key={n}>{i > 0 && ', '}<span className="whitespace-nowrap">{n}</span></Fragment>)}</TD>}
               </TR>
             ))}
           </TBody>

@@ -15,7 +15,7 @@ export const CardFace = forwardRef(function CardFace({ task: t, small, menu, onO
   return (
     <article ref={ref} className={cn('group relative rounded-lg border border-line bg-raised text-left', small ? 'px-3 py-2' : 'px-3 py-2.5', className)} {...props}>
       {!small && t.labels.length > 0 && <div className="mb-1 flex flex-wrap gap-x-3 gap-y-0.5 pr-6">{t.labels.map(l => <LabelTag key={l.id} label={l} />)}</div>}
-      <h3 className={cn('pr-6 font-medium', done && 'text-soft')}>
+      <h3 className={cn('pr-6 font-medium [overflow-wrap:anywhere]', done && 'text-soft')}>
         <button type="button" onClick={onOpen} className={cn('rounded text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-accent', small && 'line-clamp-2')}>
           {done && <StatusMark mark="done" tone="good" className="mr-1.5 inline align-[-2px]" />}{t.title}{done && <span className="sr-only"> (done)</span>}
         </button>

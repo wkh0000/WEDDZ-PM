@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Paperclip, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
 import Button from '@/components/ui/Button'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
@@ -38,6 +38,7 @@ export default function ExpensesListPage() {
   const [form, setForm] = useState(null) // { expense } or { projectId } for a new one
   const [removing, setRemoving] = useState(null)
   const [busy, setBusy] = useState(false)
+  const listed = useRef(null)
   useTitle('Expenses')
   useNewParam(() => setForm({ projectId: project }))
 
@@ -59,6 +60,11 @@ export default function ExpensesListPage() {
     catch (err) { toast.error(say(err, 'The expense was not deleted.')) }
     finally { setBusy(false) }
   }
+  // On a phone the categories stand below the list, so the list comes back into sight.
+  function pick(c) {
+    setCategory(c)
+    if (listed.current.getBoundingClientRect().top < 0) listed.current.scrollIntoView()
+  }
   const openReceipt = e => openFile(() => getReceiptUrl(e.receipt_url)).catch(err => toast.error(say(err, 'The receipt did not open.')))
 
   return (
@@ -77,19 +83,17 @@ export default function ExpensesListPage() {
       />
       <MonthPicker value={at} onChange={setMonth} />
       {error && !data ? <LoadError error={error} onRetry={reload} what="the expenses" /> : (
-        <div className="mt-3 grid gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,1fr)_232px] xl:gap-x-10 xl:grid-cols-[minmax(0,1fr)_280px]">
-          <section aria-label="By category" className="lg:order-last">
-            <div className="strip px-4 pb-3 pt-3">
-              <div className="text-sm text-soft">{filtered ? 'Shown here' : 'Spent this month'}</div>
-              <div className="wide mt-0.5 text-xl font-semibold">{loading ? <span className="bone h-6 w-36" /> : <Money value={sum(list)} />}</div>
-              <div className="text-sm text-soft">{loading ? ' ' : count(list.length, 'expense')}</div>
-            </div>
-            {bars.length > 0 && <><ShareBars className="mt-2" rows={bars} picked={category} onPick={setCategory} /><p className="mt-1 text-sm text-soft max-lg:hidden">Press a category to see only that.</p></>}
-          </section>
-          <div className="min-w-0">
+        <div className="mt-3 grid gap-x-6 gap-y-5 lg:grid-cols-[minmax(0,1fr)_232px] lg:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_280px] xl:gap-x-10">
+          <div className="strip px-4 pb-3 pt-3 lg:col-start-2">
+            <div className="text-sm text-soft">{filtered ? 'Shown here' : 'Spent this month'}</div>
+            <div className="wide mt-0.5 text-xl font-semibold">{loading ? <span className="bone h-6 w-36" /> : <Money value={sum(list)} />}</div>
+            <div className="text-sm text-soft">{loading ? ' ' : count(list.length, 'expense')}</div>
+          </div>
+          <div ref={listed} className="min-w-0 scroll-mt-20 lg:col-start-1 lg:row-span-2 lg:row-start-1">
             <div className="mb-3 flex flex-wrap items-center gap-3">
               <SearchInput value={q} onChange={setQ} placeholder="What for, project, notes" label="Search this month" />
               <Segmented label="What it was for" value={scope} onChange={setScope} items={[{ value: 'all', label: 'All' }, { value: 'project', label: 'Projects' }, { value: 'general', label: 'Company' }]} />
+              {category && <Button variant="subtle" className="lg:hidden" leftIcon={<X className="h-4 w-4" />} onClick={() => setCategory('')} aria-label={`Only ${category}. Press to see everything again`}>Only {category}</Button>}
             </div>
             {loading ? <TableBones cols={4} /> : !list.length ? (
               filtered && data.length ? <EmptyState title="Nothing matches in this month" action={<Button variant="subtle" onClick={() => { setQ(''); setScope('all'); setCategory('') }}>Show all of {month}</Button>} />
@@ -123,6 +127,13 @@ export default function ExpensesListPage() {
               <ShowMore left={left} more={more} />
             </>}
           </div>
+          {bars.length > 0 && (
+            <section aria-label="By category" className="lg:col-start-2">
+              <h2 className="mb-1 text-md font-semibold lg:hidden">By category</h2>
+              <ShareBars rows={bars} picked={category} onPick={pick} />
+              <p className="mt-1 text-sm text-soft">Press a category to see only that.</p>
+            </section>
+          )}
         </div>
       )}
       <ExpenseFormModal open={!!form} onClose={() => setForm(null)} expense={form?.expense} projectId={form?.projectId} day={form?.day} onSaved={reload} />

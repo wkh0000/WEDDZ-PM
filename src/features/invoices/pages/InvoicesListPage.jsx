@@ -46,6 +46,8 @@ export default function InvoicesListPage() {
   }, [data, q])
   const now = VIEWS.find(v => v.value === view) ?? VIEWS[0]
   const list = found.filter(now.is), counted = list.filter(i => i.status !== 'cancelled' || view === 'cancelled')
+  // Unpaid, paid and drafts add up to the total: a list whose parts do not make the whole looks wrong.
+  const parts = [['Unpaid', isUnpaid], ['Paid', i => i.status === 'paid'], ['Drafts', i => i.status === 'draft']].map(([label, is]) => [label, list.filter(is)]).filter(([, some]) => some.length)
   const { shown, left, more } = useMore(list, q + view)
   const of = v => found.filter(VIEWS.find(x => x.value === v).is)
 
@@ -58,7 +60,7 @@ export default function InvoicesListPage() {
             title: 'Invoices', subtitle: `${view === 'all' ? 'All' : now.label}, ${count(list.length, 'invoice')}`,
             columns: [{ header: 'Number', dataKey: 'no' }, { header: 'Customer', dataKey: 'customer' }, { header: 'Status', dataKey: 'status' }, { header: 'Total (LKR)', dataKey: 'total', align: 'right' }, { header: 'Issued', dataKey: 'issued' }, { header: 'Due', dataKey: 'due' }],
             rows: list.map(i => ({ no: i.invoice_no, customer: who(i), status: INVOICE_STATUSES.find(s => s.value === invoiceState(i))?.label ?? i.status, total: formatNumber(i.total), issued: formatDate(i.issue_date), due: formatDate(i.due_date) })),
-            summary: [{ label: 'Unpaid', value: formatLKR(sum(list.filter(isUnpaid))) }, { label: 'Paid', value: formatLKR(sum(list.filter(i => i.status === 'paid'))) }, { label: 'Total without cancelled', value: formatLKR(sum(list.filter(i => i.status !== 'cancelled'))) }]
+            summary: [...(parts.length > 1 ? parts : []).map(([label, of]) => ({ label, value: formatLKR(sum(of)) })), { label: counted.length < list.length ? 'Total without cancelled' : 'Total', value: formatLKR(sum(counted)) }]
           })} />
           <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setForm({ start: {} })}>New invoice</Button>
         </>}
@@ -69,7 +71,8 @@ export default function InvoicesListPage() {
           <Stats className="mb-5" loading={loading} items={[
             { label: 'Unpaid', value: <Money value={sum(of('unpaid'))} />, note: count(of('unpaid').length, 'invoice') },
             { label: 'Overdue', value: <Money value={sum(of('overdue'))} />, note: count(of('overdue').length, 'invoice'), tone: of('overdue').length ? 'bad' : undefined },
-            { label: 'Paid', value: <Money value={sum(of('paid'))} />, note: count(of('paid').length, 'invoice') }
+            { label: 'Paid', value: <Money value={sum(of('paid'))} />, note: count(of('paid').length, 'invoice') },
+            of('draft').length > 0 && { label: 'Drafts', value: <Money value={sum(of('draft'))} />, note: `${count(of('draft').length, 'invoice')}, not sent yet` }
           ]} />
           {loading ? <TableBones cols={6} /> : <>
             <div className="mb-3 flex flex-wrap items-center gap-3">

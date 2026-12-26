@@ -9,10 +9,6 @@ const R = PAGE.right
 const W = R - L
 const CENTER = PAGE.w / 2
 
-export function pdfFileName(vm) {
-  return String(vm.docNo || vm.docTitle || 'document').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') + '.pdf'
-}
-
 export async function renderPdf(vm) {
   const mod = await import('jspdf')
   const JsPDF = mod.jsPDF || mod.default?.jsPDF || mod.default

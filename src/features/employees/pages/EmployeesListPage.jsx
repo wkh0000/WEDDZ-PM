@@ -52,14 +52,14 @@ export default function EmployeesListPage() {
         : <>
           {data.length > 8 && <div className="mb-3"><SearchInput value={q} onChange={setQ} placeholder="Name, job, email" label="Search employees" /></div>}
           {!shown.length ? <EmptyState title={`Nobody matches “${q}”`} action={<Button variant="subtle" onClick={() => setQ('')}>Show everybody</Button>} /> : (
-            <Table label="Employees">
+            <Table label="Employees" drop="3">
               <THead><TH>Name</TH><TH>Employment</TH><TH>Started</TH><TH>Now</TH><TH align="right">Monthly salary (LKR)</TH><TH><span className="sr-only">Actions</span></TH></THead>
               <TBody>
                 {shown.map(e => (
                   <TR key={e.id} to={`/employees/${e.slug}`}>
                     <TD at="title">
                       <div className="flex items-center gap-3">
-                        <Avatar name={e.full_name} src={e.photo_url} size="sm" />
+                        <Avatar name={e.full_name} src={e.photo_url} size="sm" className="face" />
                         <div className="min-w-0"><Link to={`/employees/${e.slug}`} className="font-medium">{e.full_name}</Link><div className="text-sm text-soft">{e.role}</div></div>
                       </div>
                     </TD>

@@ -42,11 +42,11 @@ export async function saveClient(client) {
 
 /** PM customers + projects for linking a client (staff only — RLS hides them from stock users). */
 export async function listPmCustomersAndProjects() {
-  const [c, p] = await Promise.all([
-    supabase.from('customers').select('id, name, company').order('name'),
-    supabase.from('projects').select('id, name, customer_id').order('name')
+  const [customers, projects] = await Promise.all([
+    fetchAll(() => supabase.from('customers').select('id, name, company').order('name').order('id')),
+    fetchAll(() => supabase.from('projects').select('id, name, customer_id').order('name').order('id'))
   ])
-  return { customers: must(c), projects: must(p) }
+  return { customers, projects }
 }
 
 // ---------- stock ----------
@@ -67,9 +67,6 @@ export async function postMovements(rows) {
   if (!rows.length) return []
   return must(await supabase.from('inv_movements').insert(rows).select('id'))
 }
-
-export const listSerials = async (productId) =>
-  must(await supabase.from('inv_serials').select('*').eq('product_id', productId).order('serial'))
 
 export async function addSerials(productId, locationId, serials) {
   const rows = serials.map(serial => ({ product_id: productId, location_id: locationId, serial }))

@@ -73,7 +73,7 @@ export default function SalariesPage() {
             rows: list.map(s => ({ emp: s.employee?.full_name ?? '—', base: formatNumber(s.amount), bonus: formatNumber(s.bonus), ded: formatNumber(s.deductions), net: formatNumber(s.net_amount), status: s.status === 'paid' ? 'Paid' : 'To pay', paid: s.paid_on ? formatDate(s.paid_on) : '—' })),
             summary: [{ label: 'Still to pay', value: formatLKR(sum(open, 'net_amount')) }, { label: 'Paid', value: formatLKR(sum(paid, 'net_amount')) }, { label: 'Total', value: formatLKR(sum(list, 'net_amount')) }]
           })} />
-          <Button variant="subtle" leftIcon={<HandCoins className="h-4 w-4" />} onClick={() => setAdvancing(true)}>Give advance</Button>
+          <Button variant="subtle" leftIcon={<HandCoins className="h-4 w-4" />} onClick={() => setAdvancing(true)}><span><span className="max-sm:hidden">Give advance</span><span className="sm:hidden">Advance</span></span></Button>
           <Button variant="subtle" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setForm('new')}>Add salary</Button>
         </>}
       />
@@ -86,7 +86,7 @@ export default function SalariesPage() {
         ]} />
         {!loading && list.length > 0 && missing.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded bg-accent-soft px-4 py-2.5">
-            <p className="min-w-0 flex-1">{missing.map(e => e.full_name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no salary for {month} yet.</p>
+            <p className="min-w-0 flex-1 basis-56">{missing.map(e => e.full_name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no salary for {month} yet.</p>
             <Button size="sm" loading={busy === 'make'} onClick={make}>Add with the usual salary</Button>
           </div>
         )}
@@ -109,7 +109,7 @@ export default function SalariesPage() {
                   <TD at="hide" align="right">{Number(s.deductions) ? <Money value={s.deductions} /> : '—'}</TD>
                   <TD at="value" align="right" className="font-medium"><Money value={s.net_amount} />{advanceOf(s) > 0 && <div className="text-sm font-normal text-warn">advance <Money value={advanceOf(s)} /></div>}</TD>
                   <TD><SalaryStatus salary={s} />{s.paid_on && <div className="num text-sm text-soft max-sm:inline"> {formatDate(s.paid_on)}</div>}</TD>
-                  <TD align="right">{s.status !== 'paid' && <Button size="sm" onClick={() => setPaying(s)}>Pay</Button>}</TD>
+                  <TD align="right" className="max-sm:ml-auto max-sm:mt-2">{s.status !== 'paid' && <Button size="sm" onClick={() => setPaying(s)}>Pay</Button>}</TD>
                   <TD at="end" align="right">
                     <RowMenu label={`Actions for ${s.employee?.full_name}`} items={[
                       { label: 'Edit', icon: Pencil, onClick: () => setForm(s) },

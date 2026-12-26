@@ -19,6 +19,11 @@ export async function downloadTablePdf({ title, subtitle, columns, rows, summary
   const type = (style, size, color) => { doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(...rgb(color)) }
   doc.setProperties({ title: known(title), author: COMPANY.name, creator: 'WEDDZ PM' })
 
+  // Numbers, days and short words stay on one line; what is long shares the rest. Only when that fits the page.
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5)
+  const widths = columns.map(c => Math.max(...[c.header, ...rows.map(r => r[c.dataKey])].map(v => doc.getTextWidth(known(v)))) + 13)
+  const whole = widths.map(x => x <= 115), fits = widths.reduce((s, x, i) => s + (whole[i] ? x : 90), 0) <= w - 2 * side
+
   type('normal', 9, C.grey)
   const intro = subtitle ? doc.splitTextToSize(known(subtitle), w - 2 * side) : []
   autoTable(doc, {
@@ -26,7 +31,7 @@ export async function downloadTablePdf({ title, subtitle, columns, rows, summary
     head: [columns.map(c => known(c.header))], body: rows.map(r => columns.map(c => known(r[c.dataKey]))),
     theme: 'plain', styles: { font: 'helvetica', fontSize: 8.5, cellPadding: { top: 4.5, bottom: 4.5, left: 6, right: 6 }, textColor: rgb(C.text), valign: 'top', overflow: 'linebreak' },
     headStyles: { fillColor: rgb(C.navy), textColor: 255, fontStyle: 'bold', fontSize: 8 },
-    columnStyles: Object.fromEntries(columns.map((c, i) => [i, { halign: c.align ?? 'left' }])),
+    columnStyles: Object.fromEntries(columns.map((c, i) => [i, { halign: c.align ?? 'left', ...(fits && whole[i] && { cellWidth: whole.every(Boolean) ? 'auto' : widths[i] }), ...(fits && whole.every(Boolean) && { minCellWidth: widths[i] }) }])),
     didParseCell: d => { if (d.section === 'head') d.cell.styles.halign = columns[d.column.index].align ?? 'left' },
     didDrawCell: d => { if (d.section === 'body') { doc.setDrawColor(...rgb(C.rule)); doc.setLineWidth(.4); doc.line(d.cell.x, d.cell.y + d.cell.height, d.cell.x + d.cell.width, d.cell.y + d.cell.height) } }
   })

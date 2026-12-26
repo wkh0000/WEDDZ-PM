@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Pencil, Phone, Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import PageHeader from '@/components/layout/PageHeader'
+import PhoneLink from '@/components/ui/PhoneLink'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Section } from '@/components/ui/Card'
@@ -15,7 +16,7 @@ import { ClientForm, PlaceForm } from '../components/PlaceForms'
 import { useInventory } from './InventoryLayout'
 
 const KIND = { office: 'Office or store', vehicle: 'Vehicle', site: 'Client’s place' }
-const call = n => <a href={`tel:${n.replace(/\s/g, '')}`} className="num inline-flex items-center gap-1 rounded text-link hover:underline"><Phone className="h-3.5 w-3.5" aria-hidden="true" />{n}</a>
+const call = n => <PhoneLink icon number={n} />
 
 export default function LocationsPage() {
   const navigate = useNavigate()

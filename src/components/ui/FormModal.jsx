@@ -25,7 +25,7 @@ export default function FormModal({ open, onClose, form, onSubmit, title, descri
       </Modal>
       <ConfirmDialog
         open={open && asking} onClose={() => setAsking(false)} title="Close without saving?" description="What you typed here will be lost."
-        cancelLabel="Keep writing" confirmLabel="Close" onConfirm={() => { setAsking(false); onClose() }}
+        cancelLabel="Keep writing" confirmLabel="Don’t save" onConfirm={() => { setAsking(false); onClose() }}
       />
     </>
   )
